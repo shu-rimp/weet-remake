@@ -168,6 +168,9 @@ CREATE TABLE orders (
 CREATE UNIQUE INDEX uk_orders_active_coupon
     ON orders (member_coupon_id)
     WHERE member_coupon_id IS NOT NULL AND state IN ('PENDING', 'CONFIRMING', 'PAID');
+CREATE UNIQUE INDEX uk_orders_in_progress
+    ON orders (member_id, pt_class_id)
+    WHERE state IN ('PENDING', 'CONFIRMING');
 
 -- 만료 스케줄러: PENDING이면서 expires_at이 지난 주문
 CREATE INDEX ix_orders_pending_expires ON orders (expires_at) WHERE state = 'PENDING';
