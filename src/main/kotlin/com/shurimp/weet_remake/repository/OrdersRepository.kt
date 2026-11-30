@@ -27,4 +27,8 @@ interface OrdersRepository : JpaRepository<Orders, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from Orders o where o.id = :id")
     fun findByIdForUpdate(id:Long): Orders?
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from Orders o where o.orderNo = :orderNo")
+    fun findByOrderNoForUpdate(orderNo: String): Orders?
 }

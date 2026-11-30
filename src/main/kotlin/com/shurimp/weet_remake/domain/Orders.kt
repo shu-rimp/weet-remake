@@ -77,8 +77,10 @@ class Orders(
     }
 
     /** 결제 승인 요청 직전 */
-    fun confirm() {
+    fun confirm(now: Instant) {
         check(state == OrdersState.PENDING) { "only pending order can be confirmed: $state" }
+        check(now.isBefore(expiresAt)) { "order already expired: $expiresAt" }
+        
         changeState(OrdersState.CONFIRMING)
     }
 
