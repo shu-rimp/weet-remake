@@ -133,4 +133,62 @@ class PtClassTest {
             assertFailsWith<IllegalStateException> { ptClass.close() }
         }
     }
+
+    @Nested
+    inner class 정원 {
+
+        private fun fullClass() = periodClass(capacity = 2).apply { reserve(); reserve() }
+
+        @Test
+        fun `자리를 잡으면 예약 인원이 늘어난다`() {
+            val ptClass = periodClass()
+            ptClass.reserve()
+
+            assertEquals(1, ptClass.reservedCount)
+        }
+
+        @Test
+        fun `정원까지 자리를 잡을 수 있다`() {
+            assertEquals(2, fullClass().reservedCount)
+        }
+
+        @Test
+        fun `정원이 차면 자리를 잡을 수 없다`() {
+            val ptClass = fullClass()
+
+            assertFailsWith<IllegalStateException> { ptClass.reserve() }
+            assertEquals(2, ptClass.reservedCount)
+        }
+
+        @Test
+        fun `마감된 클래스는 자리를 잡을 수 없다`() {
+            val ptClass = periodClass().apply { close() }
+
+            assertFailsWith<IllegalStateException> { ptClass.reserve() }
+        }
+
+        @Test
+        fun `자리를 돌려주면 예약 인원이 줄어든다`() {
+            val ptClass = fullClass()
+            ptClass.release()
+
+            assertEquals(1, ptClass.reservedCount)
+        }
+
+        @Test
+        fun `마감된 클래스도 자리를 돌려줄 수 있다`() {
+            val ptClass = fullClass().apply { close() }
+            ptClass.release()
+
+            assertEquals(1, ptClass.reservedCount)
+        }
+
+        @Test
+        fun `예약 인원이 0이면 자리를 돌려줄 수 없다`() {
+            val ptClass = periodClass()
+
+            assertFailsWith<IllegalStateException> { ptClass.release() }
+            assertEquals(0, ptClass.reservedCount)
+        }
+    }
 }
