@@ -136,7 +136,7 @@ class OrderExpirationIntegrationTest @Autowired constructor(
         @Test
         fun `결제가 시작된 주문은 대상이 아니다`() {
             val orderId = orderIdOf(orderService.createOrder(saveMember(), savePtClass(), null).orderNo)
-            tx { em.find(Orders::class.java, orderId).confirm() }
+            tx { em.find(Orders::class.java, orderId).apply { confirm(orderedAt) } }
 
             assertNull(targetOf(orderId))
         }
@@ -176,7 +176,7 @@ class OrderExpirationIntegrationTest @Autowired constructor(
             val orderId = orderIdOf(orderService.createOrder(memberId, ptClassId, memberCouponId).orderNo)
             val target = targetOf(orderId)!!
 
-            tx { em.find(Orders::class.java, orderId).confirm() }
+            tx { em.find(Orders::class.java, orderId).apply { confirm(orderedAt) } }
 
             assertFalse(expirationService.expire(target, afterExpiry))
             assertEquals(OrdersState.CONFIRMING, orderState(orderId))

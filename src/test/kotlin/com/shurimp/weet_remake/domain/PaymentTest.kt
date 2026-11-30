@@ -48,7 +48,7 @@ class PaymentTest {
     )
 
     private fun paidOrder(memberCoupon: MemberCoupon? = null) =
-        pendingOrder(memberCoupon).apply { confirm(); pay() }
+        pendingOrder(memberCoupon).apply { confirm(orderedAt); pay() }
 
     private fun payment(
         order: Orders = paidOrder(),
@@ -103,7 +103,7 @@ class PaymentTest {
         @Test
         fun `결제 완료되지 않은 주문으로는 저장할 수 없다`() {
             assertFailsWith<IllegalStateException> { payment(order = pendingOrder()) }
-            assertFailsWith<IllegalStateException> { payment(order = pendingOrder().apply { confirm() }) }
+            assertFailsWith<IllegalStateException> { payment(order = pendingOrder().apply { confirm(orderedAt) }) }
         }
 
         @Test

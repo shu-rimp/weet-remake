@@ -57,7 +57,7 @@ class ReservationTest {
         orderedAt = orderedAt,
     )
 
-    private fun paidOrder(ptClass: PtClass) = pendingOrder(ptClass).apply { confirm(); pay() }
+    private fun paidOrder(ptClass: PtClass) = pendingOrder(ptClass).apply { confirm(orderedAt); pay() }
 
     private fun reservation(ptClass: PtClass) = Reservation(order = paidOrder(ptClass))
 
@@ -120,7 +120,7 @@ class ReservationTest {
         fun `결제 완료되지 않은 주문으로는 예약할 수 없다`() {
             assertFailsWith<IllegalStateException> { Reservation(order = pendingOrder(countClass())) }
             assertFailsWith<IllegalStateException> {
-                Reservation(order = pendingOrder(countClass()).apply { confirm() })
+                Reservation(order = pendingOrder(countClass()).apply { confirm(orderedAt) })
             }
         }
 

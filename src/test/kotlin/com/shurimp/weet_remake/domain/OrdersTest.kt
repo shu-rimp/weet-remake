@@ -193,7 +193,7 @@ class OrdersTest {
         @Test
         fun `대기 중인 주문을 승인 요청 상태로 바꿀 수 있다`() {
             val order = order()
-            order.confirm()
+            order.confirm(orderedAt)
 
             assertEquals(OrdersState.CONFIRMING, order.state)
             assertNotNull(order.updatedAt)
@@ -201,7 +201,7 @@ class OrdersTest {
 
         @Test
         fun `승인 요청 중인 주문을 결제 완료하면 쿠폰이 사용 처리된다`() {
-            val order = couponOrder().apply { confirm() }
+            val order = couponOrder().apply { confirm(orderedAt) }
             order.pay()
 
             assertEquals(OrdersState.PAID, order.state)
@@ -210,7 +210,7 @@ class OrdersTest {
 
         @Test
         fun `쿠폰 없는 주문도 결제 완료할 수 있다`() {
-            val order = order().apply { confirm() }
+            val order = order().apply { confirm(orderedAt) }
             order.pay()
 
             assertEquals(OrdersState.PAID, order.state)
@@ -223,7 +223,23 @@ class OrdersTest {
 
         @Test
         fun `이미 승인 요청 중인 주문은 다시 승인 요청할 수 없다`() {
-            assertFailsWith<IllegalStateException> { order().apply { confirm() }.confirm() }
+            assertFailsWith<IllegalStateException> { order().apply { confirm(orderedAt) }.confirm(orderedAt) }
+        }
+
+        @Test
+        fun `만료 시각 직전까지는 승인 요청할 수 있다`() {
+            val order = order()
+            order.confirm(order.expiresAt.minusMillis(1))
+
+            assertEquals(OrdersState.CONFIRMING, order.state)
+        }
+
+        @Test
+        fun `만료 시각이 지나면 스케줄러가 처리하기 전이라도 승인 요청할 수 없다`() {
+            val order = order()
+
+            assertFailsWith<IllegalStateException> { order.confirm(order.expiresAt) }
+            assertEquals(OrdersState.PENDING, order.state)
         }
     }
 
@@ -242,7 +258,7 @@ class OrdersTest {
 
         @Test
         fun `승인 요청 중인 주문도 실패할 수 있다`() {
-            val order = couponOrder().apply { confirm() }
+            val order = couponOrder().apply { confirm(orderedAt) }
             order.fail("승인 거절")
 
             assertEquals(OrdersState.FAILED, order.state)
@@ -251,7 +267,7 @@ class OrdersTest {
 
         @Test
         fun `결제 완료된 주문은 실패 처리할 수 없다`() {
-            val order = couponOrder().apply { confirm(); pay() }
+            val order = couponOrder().apply { confirm(orderedAt); pay() }
 
             assertFailsWith<IllegalStateException> { order.fail("승인 거절") }
             assertEquals(MemberCouponState.USED, order.memberCoupon?.state)
@@ -283,7 +299,7 @@ class OrdersTest {
 
         @Test
         fun `승인 요청 중인 주문은 만료할 수 없다`() {
-            val order = couponOrder().apply { confirm() }
+            val order = couponOrder().apply { confirm(orderedAt) }
 
             assertFailsWith<IllegalStateException> { order.expire(expiresAt) }
         }
@@ -340,7 +356,7 @@ class OrdersTest {
 
         @Test
         fun `결제 완료와 환불은 자리를 바꾸지 않는다`() {
-            val order = order().apply { confirm(); pay() }
+            val order = order().apply { confirm(orderedAt); pay() }
             assertEquals(1, ptClass.reservedCount)
 
             order.refund()
@@ -353,7 +369,7 @@ class OrdersTest {
 
         @Test
         fun `결제 완료된 주문을 환불하면 쿠폰이 복구된다`() {
-            val order = couponOrder().apply { confirm(); pay() }
+            val order = couponOrder().apply { confirm(orderedAt); pay() }
             order.refund()
 
             assertEquals(OrdersState.REFUNDED, order.state)
@@ -364,12 +380,12 @@ class OrdersTest {
         @Test
         fun `결제 완료 전에는 환불할 수 없다`() {
             assertFailsWith<IllegalStateException> { order().refund() }
-            assertFailsWith<IllegalStateException> { order().apply { confirm() }.refund() }
+            assertFailsWith<IllegalStateException> { order().apply { confirm(orderedAt) }.refund() }
         }
 
         @Test
         fun `이미 환불된 주문은 다시 환불할 수 없다`() {
-            val order = order().apply { confirm(); pay(); refund() }
+            val order = order().apply { confirm(orderedAt); pay(); refund() }
 
             assertFailsWith<IllegalStateException> { order.refund() }
         }

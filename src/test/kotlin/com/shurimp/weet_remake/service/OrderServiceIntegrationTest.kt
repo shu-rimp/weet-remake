@@ -104,7 +104,7 @@ class OrderServiceIntegrationTest @Autowired constructor(
             member = em.find(Member::class.java, memberId),
             ptClass = em.find(PtClass::class.java, ptClassId),
         ).also { em.persist(it) }
-        order.confirm()
+        order.confirm(order.orderedAt)
         order.pay()
         Reservation(order = order).also { em.persist(it) }.id!!
     }
