@@ -17,7 +17,9 @@ import java.time.LocalDate
 @Entity
 @Table(name = "pt_class")
 class PtClass(
-    trainer: Trainer,
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "trainer_id", nullable = false)
+    val trainer: Trainer,
     type: PtClassType,
     title: String,
     description: String? = null,
@@ -30,10 +32,6 @@ class PtClass(
 ) {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null
-
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "trainer_id", nullable = false)
-    val trainer: Trainer = trainer
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -107,6 +105,19 @@ class PtClass(
         check(state == PtClassState.RECRUITING) { "already closed" }
 
         this.state = PtClassState.CLOSED
+    }
+
+    fun reserve() {
+        check(state == PtClassState.RECRUITING) { "only recruiting class can be reserved: $state" }
+        check(reservedCount < capacity) { "class is full: $capacity" }
+
+        reservedCount++
+    }
+
+    fun release() {
+        check(reservedCount > 0) { "no one reserved: $reservedCount" }
+
+        reservedCount--
     }
 
     private fun validate(
