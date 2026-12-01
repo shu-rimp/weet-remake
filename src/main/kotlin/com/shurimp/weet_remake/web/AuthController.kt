@@ -12,6 +12,7 @@ import jakarta.validation.constraints.Size
 import org.springframework.http.HttpStatus
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.Authentication
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.web.context.SecurityContextRepository
@@ -47,14 +48,28 @@ class AuthController(
             UsernamePasswordAuthenticationToken.unauthenticated(request.email, request.password)
         )
 
+        startSession(authentication, httpRequest, httpResponse)
+        return MeResponse.from(authentication.principal as LoginMember)
+    }
+
+    /** 체험하기: 방문자마다 새 체험 회원을 만들고 바로 로그인시킨다 */
+    @PostMapping("/demo")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun demo(httpRequest: HttpServletRequest, httpResponse: HttpServletResponse): MeResponse {
+        val member = memberService.createDemoMember()
+        val authentication = UsernamePasswordAuthenticationToken.authenticated(member, null, member.authorities)
+
+        startSession(authentication, httpRequest, httpResponse)
+        return MeResponse.from(member)
+    }
+
+    private fun startSession(authentication: Authentication, httpRequest: HttpServletRequest, httpResponse: HttpServletResponse) {
         // 세션 고정 공격 방지: 로그인 전에 쓰던 세션 id를 바꾼다
         httpRequest.getSession(false)?.let { httpRequest.changeSessionId() }
 
         val context = securityContextHolderStrategy.createEmptyContext().apply { this.authentication = authentication }
         securityContextHolderStrategy.context = context
         securityContextRepository.saveContext(context, httpRequest, httpResponse)
-
-        return MeResponse.from(authentication.principal as LoginMember)
     }
 
     @GetMapping("/me")

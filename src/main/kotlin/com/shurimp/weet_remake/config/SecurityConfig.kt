@@ -49,6 +49,7 @@ class SecurityConfig {
             authorizeHttpRequests {
                 authorize(HttpMethod.POST, "/api/auth/signup", permitAll)
                 authorize(HttpMethod.POST, "/api/auth/login", permitAll)
+                authorize(HttpMethod.POST, "/api/auth/demo", permitAll)
                 authorize(HttpMethod.GET, "/api/classes/**", permitAll)
                 authorize(HttpMethod.GET, "/api/config/**", permitAll)
                 authorize("/api/**", authenticated)
