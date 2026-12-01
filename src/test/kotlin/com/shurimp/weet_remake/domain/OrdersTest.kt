@@ -359,6 +359,7 @@ class OrdersTest {
             val order = order().apply { confirm(orderedAt); pay() }
             assertEquals(1, ptClass.reservedCount)
 
+            order.startRefund()
             order.refund()
             assertEquals(1, ptClass.reservedCount)
         }
@@ -367,9 +368,27 @@ class OrdersTest {
     @Nested
     inner class 환불 {
 
+        private fun paid(order: Orders = order()) = order.apply { confirm(orderedAt); pay() }
+
         @Test
-        fun `결제 완료된 주문을 환불하면 쿠폰이 복구된다`() {
-            val order = couponOrder().apply { confirm(orderedAt); pay() }
+        fun `환불을 시작하면 REFUNDING이 되고 쿠폰은 아직 사용 상태다`() {
+            val order = paid(couponOrder())
+            order.startRefund()
+
+            assertEquals(OrdersState.REFUNDING, order.state)
+            assertEquals(MemberCouponState.USED, order.memberCoupon?.state)
+        }
+
+        @Test
+        fun `결제 완료된 주문만 환불을 시작할 수 있다`() {
+            assertFailsWith<IllegalStateException> { order().startRefund() }
+            assertFailsWith<IllegalStateException> { order().apply { confirm(orderedAt) }.startRefund() }
+            assertFailsWith<IllegalStateException> { paid().apply { startRefund() }.startRefund() }
+        }
+
+        @Test
+        fun `환불을 완료하면 REFUNDED가 되고 쿠폰이 복구된다`() {
+            val order = paid(couponOrder()).apply { startRefund() }
             order.refund()
 
             assertEquals(OrdersState.REFUNDED, order.state)
@@ -378,16 +397,40 @@ class OrdersTest {
         }
 
         @Test
-        fun `결제 완료 전에는 환불할 수 없다`() {
+        fun `환불을 시작하지 않은 주문은 환불을 완료할 수 없다`() {
             assertFailsWith<IllegalStateException> { order().refund() }
-            assertFailsWith<IllegalStateException> { order().apply { confirm(orderedAt) }.refund() }
+            assertFailsWith<IllegalStateException> { paid().refund() }
         }
 
         @Test
         fun `이미 환불된 주문은 다시 환불할 수 없다`() {
-            val order = order().apply { confirm(orderedAt); pay(); refund() }
+            val order = paid().apply { startRefund(); refund() }
 
+            assertFailsWith<IllegalStateException> { order.startRefund() }
             assertFailsWith<IllegalStateException> { order.refund() }
+        }
+
+        @Test
+        fun `토스가 취소를 거절하면 PAID로 되돌리고 쿠폰은 그대로 사용 상태다`() {
+            val order = paid(couponOrder()).apply { startRefund() }
+            order.cancelRefund()
+
+            assertEquals(OrdersState.PAID, order.state)
+            assertEquals(MemberCouponState.USED, order.memberCoupon?.state)
+        }
+
+        @Test
+        fun `되돌린 주문은 다시 환불을 시작할 수 있다`() {
+            val order = paid().apply { startRefund(); cancelRefund() }
+            order.startRefund()
+
+            assertEquals(OrdersState.REFUNDING, order.state)
+        }
+
+        @Test
+        fun `환불 중이 아닌 주문은 되돌릴 수 없다`() {
+            assertFailsWith<IllegalStateException> { paid().cancelRefund() }
+            assertFailsWith<IllegalStateException> { paid().apply { startRefund(); refund() }.cancelRefund() }
         }
     }
 }

@@ -232,11 +232,79 @@ class ReservationTest {
             val order = paidOrder(ptClass)
             val reservation = Reservation(order = order)
 
+            order.startRefund()
             reservation.cancel()
             order.refund()
 
             assertEquals(0, ptClass.reservedCount)
             assertEquals(OrdersState.REFUNDED, order.state)
+        }
+    }
+
+    @Nested
+    inner class 환불_가능_여부 {
+
+        private val beforeStart = start.minusDays(1)
+
+        @Test
+        fun `한 번도 쓰지 않은 횟수제 예약은 환불할 수 있다`() {
+            reservation(countClass(count = 3)).checkRefundable(beforeStart)
+        }
+
+        @Test
+        fun `한 번이라도 쓴 횟수제 예약은 환불할 수 없다`() {
+            val reservation = reservation(countClass(count = 3)).apply { useCount() }
+
+            assertFailsWith<IllegalStateException> { reservation.checkRefundable(beforeStart) }
+        }
+
+        @Test
+        fun `시작일 전의 기간제 예약은 환불할 수 있다`() {
+            reservation(periodClass()).checkRefundable(beforeStart)
+        }
+
+        @Test
+        fun `시작일 당일부터는 기간제 예약을 환불할 수 없다`() {
+            val reservation = reservation(periodClass())
+
+            assertFailsWith<IllegalStateException> { reservation.checkRefundable(start) }
+            assertFailsWith<IllegalStateException> { reservation.checkRefundable(start.plusDays(1)) }
+        }
+
+        @Test
+        fun `취소되거나 완료된 예약은 환불할 수 없다`() {
+            assertFailsWith<IllegalStateException> {
+                reservation(countClass()).apply { cancel() }.checkRefundable(beforeStart)
+            }
+            assertFailsWith<IllegalStateException> {
+                reservation(countClass(count = 1)).apply { useCount() }.checkRefundable(beforeStart)
+            }
+        }
+    }
+
+    @Nested
+    inner class 환불_중_사용 {
+
+        @Test
+        fun `주문이 환불 중이면 횟수를 사용할 수 없다`() {
+            val order = paidOrder(countClass(count = 3))
+            val reservation = Reservation(order = order)
+            order.startRefund()
+
+            assertFailsWith<IllegalStateException> { reservation.useCount() }
+            assertEquals(3, reservation.remainingCount)
+        }
+
+        @Test
+        fun `환불이 거절되어 되돌려지면 다시 사용할 수 있다`() {
+            val order = paidOrder(countClass(count = 3))
+            val reservation = Reservation(order = order)
+            order.startRefund()
+            order.cancelRefund()
+
+            reservation.useCount()
+
+            assertEquals(2, reservation.remainingCount)
         }
     }
 }

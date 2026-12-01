@@ -50,6 +50,9 @@ class PaymentTest {
     private fun paidOrder(memberCoupon: MemberCoupon? = null) =
         pendingOrder(memberCoupon).apply { confirm(orderedAt); pay() }
 
+    /** 결제 취소는 환불을 시작한 주문(REFUNDING)에서만 가능 */
+    private fun refundingPayment(): Payment = payment().also { it.order.startRefund() }
+
     private fun payment(
         order: Orders = paidOrder(),
         paymentKey: String = "tgen_20261115010500abcd",
@@ -120,7 +123,7 @@ class PaymentTest {
 
         @Test
         fun `결제를 취소하면 상태와 취소 시각과 사유가 기록된다`() {
-            val payment = payment()
+            val payment = refundingPayment()
             payment.cancel("CANCELED", canceledAt, "고객 요청")
 
             assertEquals("CANCELED", payment.state)
@@ -130,7 +133,7 @@ class PaymentTest {
 
         @Test
         fun `결제 시각과 같은 시각에 취소할 수 있다`() {
-            val payment = payment()
+            val payment = refundingPayment()
             payment.cancel("CANCELED", paidAt, "고객 요청")
 
             assertEquals(paidAt, payment.canceledAt)
@@ -139,13 +142,13 @@ class PaymentTest {
         @Test
         fun `취소 시각이 결제 시각보다 앞서면 취소할 수 없다`() {
             assertFailsWith<IllegalArgumentException> {
-                payment().cancel("CANCELED", paidAt.minusSeconds(1), "고객 요청")
+                refundingPayment().cancel("CANCELED", paidAt.minusSeconds(1), "고객 요청")
             }
         }
 
         @Test
         fun `이미 취소된 결제는 다시 취소할 수 없다`() {
-            val payment = payment()
+            val payment = refundingPayment()
             payment.cancel("CANCELED", canceledAt, "고객 요청")
 
             assertFailsWith<IllegalStateException> {
@@ -154,9 +157,17 @@ class PaymentTest {
         }
 
         @Test
-        fun `주문을 먼저 환불하면 결제를 취소할 수 없다`() {
+        fun `환불을 시작하지 않은 주문의 결제는 취소할 수 없다`() {
+            assertFailsWith<IllegalStateException> {
+                payment().cancel("CANCELED", canceledAt, "고객 요청")
+            }
+        }
+
+        @Test
+        fun `주문 환불이 끝난 뒤에는 결제를 취소할 수 없다`() {
             val order = paidOrder()
             val payment = payment(order = order)
+            order.startRefund()
             order.refund()
 
             assertFailsWith<IllegalStateException> {
@@ -168,6 +179,7 @@ class PaymentTest {
         fun `결제 취소 후 주문을 환불할 수 있다`() {
             val order = paidOrder()
             val payment = payment(order = order)
+            order.startRefund()
 
             payment.cancel("CANCELED", canceledAt, "고객 요청")
             order.refund()
@@ -179,19 +191,19 @@ class PaymentTest {
         @Test
         fun `토스 상태가 CANCELED가 아니면 취소할 수 없다`() {
             assertFailsWith<IllegalArgumentException> {
-                payment().cancel("PARTIAL_CANCELED", canceledAt, "고객 요청")
+                refundingPayment().cancel("PARTIAL_CANCELED", canceledAt, "고객 요청")
             }
         }
 
         @Test
         fun `취소 사유가 비어 있으면 취소할 수 없다`() {
-            assertFailsWith<IllegalArgumentException> { payment().cancel("CANCELED", canceledAt, "") }
-            assertFailsWith<IllegalArgumentException> { payment().cancel("CANCELED", canceledAt, "   ") }
+            assertFailsWith<IllegalArgumentException> { refundingPayment().cancel("CANCELED", canceledAt, "") }
+            assertFailsWith<IllegalArgumentException> { refundingPayment().cancel("CANCELED", canceledAt, "   ") }
         }
 
         @Test
         fun `취소 사유는 200자까지 허용한다`() {
-            val payment = payment()
+            val payment = refundingPayment()
             payment.cancel("CANCELED", canceledAt, "가".repeat(200))
 
             assertEquals(200, payment.cancelReason?.length)
@@ -200,13 +212,21 @@ class PaymentTest {
         @Test
         fun `취소 사유가 200자를 넘으면 취소할 수 없다`() {
             assertFailsWith<IllegalArgumentException> {
-                payment().cancel("CANCELED", canceledAt, "가".repeat(201))
+                refundingPayment().cancel("CANCELED", canceledAt, "가".repeat(201))
             }
         }
 
         @Test
+        fun `취소 사유 규칙은 토스 호출 전에도 같은 함수로 검사할 수 있다`() {
+            Payment.validateCancelReason("가".repeat(200))
+            assertFailsWith<IllegalArgumentException> { Payment.validateCancelReason("") }
+            assertFailsWith<IllegalArgumentException> { Payment.validateCancelReason("   ") }
+            assertFailsWith<IllegalArgumentException> { Payment.validateCancelReason("가".repeat(201)) }
+        }
+
+        @Test
         fun `검증에 실패하면 아무 값도 바뀌지 않는다`() {
-            val payment = payment()
+            val payment = refundingPayment()
 
             assertFailsWith<IllegalArgumentException> {
                 payment.cancel("CANCELED", canceledAt, "가".repeat(201))
