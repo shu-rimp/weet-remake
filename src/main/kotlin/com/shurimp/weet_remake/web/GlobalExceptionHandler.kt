@@ -1,6 +1,7 @@
 package com.shurimp.weet_remake.web
 
 import com.shurimp.weet_remake.common.AlreadyEnrolledException
+import com.shurimp.weet_remake.common.AlreadyIssuedException
 import com.shurimp.weet_remake.common.AmountMismatchException
 import com.shurimp.weet_remake.common.BusinessException
 import com.shurimp.weet_remake.common.DuplicateEmailException
@@ -32,6 +33,7 @@ class GlobalExceptionHandler {
             is AlreadyEnrolledException -> HttpStatus.CONFLICT to "ALREADY_ENROLLED"
             is OrderInProgressException -> HttpStatus.CONFLICT to "ORDER_IN_PROGRESS"
             is DuplicateEmailException -> HttpStatus.CONFLICT to "DUPLICATE_EMAIL"
+            is AlreadyIssuedException -> HttpStatus.CONFLICT to "ALREADY_ISSUED"
             is AmountMismatchException -> HttpStatus.BAD_REQUEST to "AMOUNT_MISMATCH"
             // 토스의 에러 코드를 그대로 넘긴다 (예: REJECT_CARD_COMPANY)
             is PaymentFailedException -> HttpStatus.BAD_REQUEST to e.code
