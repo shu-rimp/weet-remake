@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>로그인 · weet</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="auth-wrap">
+    <div class="auth-card">
+      <h1 id="heading">다시 만나서 반가워요</h1>
+      <p class="lead" id="lead">로그인하고 클래스를 신청해 보세요.</p>
+
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-mode="login" aria-selected="true">로그인</button>
+        <button class="tab" role="tab" data-mode="signup" aria-selected="false">회원가입</button>
+      </div>
+
+      <form id="form" novalidate>
+        <div class="form-error hidden" id="error" role="alert"></div>
+        <div class="field hidden" data-signup>
+          <label for="name">이름</label>
+          <input class="input" id="name" name="name" maxlength="50" autocomplete="name" placeholder="홍길동">
+        </div>
+        <div class="field">
+          <label for="email">이메일</label>
+          <input class="input" id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+        </div>
+        <div class="field">
+          <label for="password">비밀번호</label>
+          <input class="input" id="password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="64" required>
+          <span class="hint hidden" data-signup>8자 이상 64자 이하</span>
+        </div>
+        <button class="btn btn-block" id="submit" type="submit">로그인</button>
+      </form>
+
+      <div class="divider">또는</div>
+      <div class="demo-box">
+        <div>
+          <b>체험 계정으로 둘러보기</b>
+          <p>가입 없이 나만의 체험 계정으로 결제까지</p>
+        </div>
+        <button class="btn btn-sm btn-volt" id="demo" type="button">체험하기</button>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    import { $, api, mountHeader, errorMessage, setLoading, loginAsDemo } from "/js/common.js";
+
+    mountHeader("", null).then(() => { $(".header-right").innerHTML = ""; });
+
+    /** 다른 사이트로 보내는 오픈 리다이렉트를 막기 위해 같은 사이트의 경로만 허용 */
+    function nextUrl() {
+      const next = new URLSearchParams(location.search).get("next") ?? "/";
+      return next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
+    }
+
+    let mode = "login";
+    const COPY = {
+      login: { heading: "다시 만나서 반가워요", lead: "로그인하고 클래스를 신청해 보세요.", submit: "로그인" },
+      signup: { heading: "weet에 오신 걸 환영해요", lead: "가입하면 웰컴 쿠폰을 받을 수 있어요.", submit: "가입하고 시작하기" },
+    };
+
+    function setMode(next) {
+      mode = next;
+      document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.mode === mode)));
+      document.querySelectorAll("[data-signup]").forEach((el) => el.classList.toggle("hidden", mode !== "signup"));
+      $("#heading").textContent = COPY[mode].heading;
+      $("#lead").textContent = COPY[mode].lead;
+      $("#submit").textContent = COPY[mode].submit;
+      $("#password").autocomplete = mode === "signup" ? "new-password" : "current-password";
+      $("#error").classList.add("hidden");
+    }
+
+    function showError(message) {
+      $("#error").textContent = message;
+      $("#error").classList.remove("hidden");
+    }
+
+    async function login(email, password) {
+      await api("/api/auth/login", { method: "POST", body: { email, password } });
+      location.replace(nextUrl());
+    }
+
+    document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => setMode(t.dataset.mode)));
+
+    $("#form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = $("#email").value.trim();
+      const password = $("#password").value;
+      const name = $("#name").value.trim();
+
+      if (!email || !password) return showError("이메일과 비밀번호를 입력해 주세요.");
+      if (mode === "signup") {
+        if (!name) return showError("이름을 입력해 주세요.");
+        if (password.length < 8) return showError("비밀번호는 8자 이상이어야 해요.");
+      }
+
+      const button = $("#submit");
+      setLoading(button, true);
+      try {
+        if (mode === "signup") {
+          await api("/api/auth/signup", { method: "POST", body: { email, password, name } });
+        }
+        await login(email, password);
+      } catch (err) {
+        setLoading(button, false);
+        showError(errorMessage(err));
+      }
+    });
+
+    $("#demo").addEventListener("click", async () => {
+      const button = $("#demo");
+      setLoading(button, true);
+      try {
+        await loginAsDemo();
+        location.replace(nextUrl());
+      } catch (err) {
+        setLoading(button, false);
+        showError(errorMessage(err));
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>결제 확인 · weet</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="result-wrap">
+    <div class="result" id="result">
+      <div class="result-icon wait"><span class="spinner"></span></div>
+      <h1>결제를 승인하고 있어요</h1>
+      <p>창을 닫지 말고 잠시만 기다려 주세요.</p>
+    </div>
+  </main>
+
+  <script type="module">
+    import { $, request, esc, mountHeader, errorMessage, won } from "/js/common.js";
+
+    mountHeader("orders");
+
+    const ICON = {
+      ok: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+      wait: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+      fail: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>`,
+    };
+
+    function show(kind, title, message, rows = []) {
+      $("#result").innerHTML = `
+        <div class="result-icon ${kind}">${ICON[kind]}</div>
+        <h1>${esc(title)}</h1>
+        <p>${esc(message)}</p>
+        ${rows.length ? `<dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd class="num">${esc(v)}</dd></div>`).join("")}</dl>` : ""}
+        <div class="actions">
+          <a class="btn btn-block" href="/me.html#orders">결제 내역 보기</a>
+          <a class="btn btn-block btn-ghost" href="/">다른 클래스 둘러보기</a>
+        </div>`;
+    }
+
+    // 토스 결제창이 successUrl에 붙여준 값
+    const params = new URLSearchParams(location.search);
+    const paymentKey = params.get("paymentKey");
+    const orderId = params.get("orderId");
+    const amount = Number(params.get("amount"));
+
+    if (!paymentKey || !orderId || !amount) {
+      // 새로고침 등으로 값이 없으면 결과는 결제 내역에서 확인
+      location.replace("/me.html#orders");
+    } else {
+      // 새로고침해도 승인 요청을 다시 보내지 않도록 주소에서 값을 지운다
+      history.replaceState(null, "", location.pathname);
+      const rows = [["주문번호", orderId], ["결제 금액", won(amount)]];
+      try {
+        const { status } = await request("/api/payments/confirm", { method: "POST", body: { paymentKey, orderId, amount } });
+        if (status === 200) {
+          show("ok", "결제가 완료됐어요", "수강 신청이 확정됐어요. 트레이너가 곧 연락드릴 거예요.", rows);
+        } else {
+          show("wait", "결제를 확인하고 있어요", "토스페이먼츠의 응답이 늦어지고 있어요. 몇 분 안에 자동으로 확인되니, 결제 내역에서 상태를 확인해 주세요.", rows);
+        }
+      } catch (e) {
+        show("fail", "결제에 실패했어요", errorMessage(e), rows);
+      }
+    }
+  </script>
+</body>
+</html>

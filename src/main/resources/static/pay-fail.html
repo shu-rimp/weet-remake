@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>결제 실패 · weet</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="result-wrap">
+    <div class="result" id="result"></div>
+  </main>
+
+  <script type="module">
+    import { $, api, esc, mountHeader } from "/js/common.js";
+
+    mountHeader("");
+
+    // 토스 결제창이 failUrl에 붙여준 값: code, message, orderId
+    const params = new URLSearchParams(location.search);
+    const code = params.get("code") ?? "UNKNOWN";
+    const message = params.get("message") ?? "결제를 완료하지 못했어요.";
+    const canceled = code === "PAY_PROCESS_CANCELED" || code === "USER_CANCEL";
+    const orderNo = params.get("orderId");
+
+    // failUrl로 왔다면 승인 전이므로, 잡아둔 자리와 쿠폰을 바로 푼다
+    let released = false;
+    if (orderNo) {
+      try {
+        await api(`/api/orders/${encodeURIComponent(orderNo)}/cancel`, { method: "POST" });
+        released = true;
+      } catch { /* 실패하면 15분 뒤 만료 스케줄러가 정리 */ }
+    }
+
+    $("#result").innerHTML = `
+      <div class="result-icon fail">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>
+      </div>
+      <h1>${canceled ? "결제를 취소했어요" : "결제하지 못했어요"}</h1>
+      <p>${esc(canceled ? "결제가 진행되지 않았어요. 돈은 빠져나가지 않았어요." : message)}</p>
+      <dl class="kv">
+        <div><dt>사유 코드</dt><dd class="num">${esc(code)}</dd></div>
+        ${params.get("orderId") ? `<div><dt>주문번호</dt><dd class="num">${esc(params.get("orderId"))}</dd></div>` : ""}
+      </dl>
+      <p class="note" style="text-align:left; margin-top:16px">${released
+        ? "잡아둔 자리와 쿠폰을 돌려놨어요. 같은 클래스를 바로 다시 신청할 수 있어요."
+        : "잡아둔 자리와 쿠폰은 15분 뒤 자동으로 풀려요. 그 뒤에 같은 클래스를 다시 신청할 수 있어요."}</p>
+      <div class="actions">
+        <a class="btn btn-block" href="/">클래스 목록으로</a>
+      </div>`;
+  </script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>weet · PT 클래스</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="container">
+    <section class="hero">
+      <span class="eyebrow">PT CLASS</span>
+      <h1>나에게 맞는 트레이너와<br><em>오늘부터</em> 시작해요</h1>
+      <p>횟수제 1:1 PT부터 기간제 그룹 챌린지까지, 원하는 방식으로 고르세요.</p>
+      <div class="hero-demo hidden" id="hero-demo">
+        <div class="hero-demo-text">
+          <b>가입 없이 바로 체험해 보세요</b>
+          <span>나만의 체험 계정으로 쿠폰 받기, 100원 테스트 결제, 환불까지 해볼 수 있어요</span>
+        </div>
+        <button class="btn" id="demo" type="button">체험 계정으로 바로 시작 →</button>
+      </div>
+    </section>
+
+    <div class="toolbar">
+      <div class="chips" role="group" aria-label="클래스 유형">
+        <button class="chip" data-type="" aria-pressed="true">전체</button>
+        <button class="chip" data-type="COUNT" aria-pressed="false">횟수제</button>
+        <button class="chip" data-type="PERIOD" aria-pressed="false">기간제</button>
+      </div>
+      <div style="display:flex; align-items:center; gap:18px">
+        <span class="result-count num" id="count"></span>
+        <label class="switch"><input type="checkbox" id="recruiting">모집 중만 보기</label>
+      </div>
+    </div>
+
+    <div class="grid" id="grid"></div>
+    <nav class="pager" id="pager" aria-label="페이지"></nav>
+  </main>
+
+  <script type="module">
+    import {
+      $, api, esc, mountHeader, currentUser, loginAsDemo, toast, setLoading, isTrial,
+      amountHtml, coverValue, schedule, classStatus, TYPE_LABEL, errorMessage,
+    } from "/js/common.js";
+
+    const me = await currentUser().catch(() => null);
+    mountHeader("classes", me);
+
+    // 비로그인 방문자(면접관)가 가입 없이 바로 둘러볼 수 있게
+    if (!me) {
+      $("#hero-demo").classList.remove("hidden");
+      $("#demo").addEventListener("click", async (e) => {
+        setLoading(e.currentTarget, true);
+        try {
+          await loginAsDemo();
+          location.reload();
+        } catch (err) {
+          setLoading($("#demo"), false);
+          toast(errorMessage(err), "error");
+        }
+      });
+    }
+
+    const PAGE_SIZE = 6;
+    const params = new URLSearchParams(location.search);
+    const state = {
+      type: params.get("type") ?? "",
+      recruitingOnly: params.get("recruitingOnly") === "true",
+      page: Number(params.get("page") ?? 0),
+    };
+
+    function syncControls() {
+      document.querySelectorAll(".chip").forEach((chip) =>
+        chip.setAttribute("aria-pressed", String(chip.dataset.type === state.type)));
+      $("#recruiting").checked = state.recruitingOnly;
+    }
+
+    function card(c) {
+      const status = classStatus(c);
+      const ratio = Math.min(100, Math.round((c.reservedCount / c.capacity) * 100));
+      const full = c.reservedCount >= c.capacity;
+      const trial = isTrial(c);
+      return `
+        <a class="card ${trial ? "trial" : ""}" href="/class.html?id=${c.id}">
+          <div class="cover ${c.type === "PERIOD" ? "period" : ""} ${status.open ? "" : "closed"}">
+            <div class="cover-top">
+              <span class="cover-type">${trial ? "결제 체험" : TYPE_LABEL[c.type]}</span>
+              <span class="badge dot ${status.cls}" style="background:rgba(255,255,255,.92)">${status.text}</span>
+            </div>
+            <div class="cover-big num">${trial ? "100<small>원으로 체험</small>" : coverValue(c)}</div>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title">${esc(c.title)}</h3>
+            <div class="card-meta"><span>${esc(c.trainerName)} 트레이너</span><span class="sep"></span><span class="num">${schedule(c)}</span></div>
+            <div class="card-foot">
+              <div class="price num">${amountHtml(c.amount)}</div>
+              <div class="meter">
+                <div class="meter-bar ${full ? "full" : ""}"><span style="width:${ratio}%"></span></div>
+                <div class="meter-label num">${c.reservedCount} / ${c.capacity}명</div>
+              </div>
+            </div>
+          </div>
+        </a>`;
+    }
+
+    function pager(page, totalPages) {
+      if (totalPages <= 1) return "";
+      const buttons = Array.from({ length: totalPages }, (_, i) =>
+        `<button data-page="${i}" ${i === page ? 'aria-current="page"' : ""}>${i + 1}</button>`).join("");
+      return `
+        <button data-page="${page - 1}" ${page === 0 ? "disabled" : ""} aria-label="이전">‹</button>
+        ${buttons}
+        <button data-page="${page + 1}" ${page >= totalPages - 1 ? "disabled" : ""} aria-label="다음">›</button>`;
+    }
+
+    async function load() {
+      syncControls();
+      const query = new URLSearchParams({ page: state.page, size: PAGE_SIZE });
+      if (state.type) query.set("type", state.type);
+      if (state.recruitingOnly) query.set("recruitingOnly", "true");
+
+      const urlQuery = new URLSearchParams(query);
+      urlQuery.delete("size");
+      if (state.page === 0) urlQuery.delete("page");
+      history.replaceState(null, "", urlQuery.size ? `?${urlQuery}` : location.pathname);
+
+      $("#grid").innerHTML = Array.from({ length: 3 }, () => `<div class="skeleton" style="height:300px"></div>`).join("");
+      try {
+        const result = await api(`/api/classes?${query}`);
+        $("#count").textContent = `${result.totalElements}개 클래스`;
+        $("#grid").innerHTML = result.content.length
+          ? result.content.map(card).join("")
+          : `<div class="empty" style="grid-column:1/-1"><b>조건에 맞는 클래스가 없어요</b><p>다른 유형을 골라보세요.</p></div>`;
+        $("#pager").innerHTML = pager(result.page, result.totalPages);
+      } catch (e) {
+        $("#grid").innerHTML = `<div class="empty" style="grid-column:1/-1"><b>클래스를 불러오지 못했어요</b><p>${esc(errorMessage(e))}</p></div>`;
+      }
+    }
+
+    document.querySelectorAll(".chip").forEach((chip) => chip.addEventListener("click", () => {
+      state.type = chip.dataset.type;
+      state.page = 0;
+      load();
+    }));
+    $("#recruiting").addEventListener("change", (e) => {
+      state.recruitingOnly = e.target.checked;
+      state.page = 0;
+      load();
+    });
+    $("#pager").addEventListener("click", (e) => {
+      const button = e.target.closest("button[data-page]");
+      if (!button || button.disabled) return;
+      state.page = Number(button.dataset.page);
+      load();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    load();
+  </script>
+</body>
+</html>

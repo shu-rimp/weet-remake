@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>내 정보 · weet</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="container">
+    <div class="page-head">
+      <div>
+        <h1 id="title">결제 내역</h1>
+        <p id="subtitle">결제한 클래스와 환불 상태를 확인할 수 있어요.</p>
+      </div>
+    </div>
+    <nav class="seg">
+      <a href="#orders" data-tab="orders">결제 내역</a>
+      <a href="#coupons" data-tab="coupons">쿠폰함</a>
+    </nav>
+    <section id="orders" class="list"></section>
+    <section id="coupons" class="hidden"></section>
+  </main>
+
+  <dialog id="refund-dialog">
+    <form class="dialog-body" method="dialog" id="refund-form">
+      <h2>환불을 요청할까요?</h2>
+      <p id="refund-desc"></p>
+      <div class="field">
+        <label for="reason">환불 사유</label>
+        <textarea class="input" id="reason" maxlength="200" placeholder="예: 일정이 맞지 않아요" required></textarea>
+        <span class="hint"><span id="reason-count">0</span> / 200</span>
+      </div>
+      <div class="form-error hidden" id="refund-error" role="alert"></div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" value="cancel" type="button" id="refund-cancel">닫기</button>
+        <button class="btn btn-danger" id="refund-submit" type="submit">환불 요청</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module">
+    import {
+      $, api, request, esc, mountHeader, requireUser, toast, errorMessage, setLoading,
+      won, dateTime, date, TYPE_LABEL, couponValue, couponConditions,
+    } from "/js/common.js";
+
+    const me = await requireUser();
+    if (!me) throw new Error("redirecting to login");
+
+    const ORDER_STATE = {
+      PAID: { text: "결제 완료", cls: "green" },
+      CONFIRMING: { text: "승인 확인 중", cls: "amber" },
+      REFUNDING: { text: "환불 처리 중", cls: "amber" },
+      REFUNDED: { text: "환불 완료", cls: "blue" },
+      FAILED: { text: "결제 실패", cls: "red" },
+    };
+
+    // ------------------------------------------------------------------ 탭
+
+    const HEAD = {
+      orders: ["결제 내역", "결제한 클래스와 환불 상태를 확인할 수 있어요."],
+      coupons: ["쿠폰함", "쿠폰을 받아두면 결제할 때 고를 수 있어요."],
+    };
+    let header;
+
+    function currentTab() {
+      return location.hash === "#coupons" ? "coupons" : "orders";
+    }
+
+    function showTab() {
+      const tab = currentTab();
+      document.querySelectorAll(".seg a").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));
+      $("#orders").classList.toggle("hidden", tab !== "orders");
+      $("#coupons").classList.toggle("hidden", tab !== "coupons");
+      [$("#title").textContent, $("#subtitle").textContent] = HEAD[tab];
+      header?.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === `/me.html#${tab}`));
+      tab === "orders" ? loadOrders() : loadCoupons();
+    }
+
+    // ------------------------------------------------------------------ 결제 내역
+
+    let orders = [];
+
+    function orderItem(o) {
+      const state = ORDER_STATE[o.state] ?? { text: o.state, cls: "" };
+      const pending = o.state === "CONFIRMING" || o.state === "REFUNDING";
+      const meta = [`주문 ${dateTime(o.orderedAt)}`];
+      if (o.paidAt) meta.push(`결제 ${dateTime(o.paidAt)}`);
+      if (o.canceledAt) meta.push(`환불 ${dateTime(o.canceledAt)}`);
+      return `
+        <article class="order">
+          <div>
+            <div class="order-top">
+              <span class="badge dot ${state.cls}">${state.text}</span>
+              <span class="badge">${TYPE_LABEL[o.classType]}</span>
+            </div>
+            <h3 class="order-title">${esc(o.classTitle)}</h3>
+            <div class="order-meta num">${meta.map((m) => `<span>${m}</span>`).join("")}</div>
+          </div>
+          <div class="order-side">
+            <div class="order-amount num ${o.state === "REFUNDED" ? "struck" : ""}">${won(o.totalAmount)}</div>
+            ${o.discountAmount > 0 ? `<div class="order-breakdown num">${won(o.originalAmount)} · 쿠폰 -${won(o.discountAmount)}</div>` : ""}
+            ${o.state === "PAID" ? `<button class="btn btn-sm btn-danger-ghost" data-refund="${esc(o.orderNo)}">환불 요청</button>` : ""}
+          </div>
+          ${pending ? `
+            <div class="order-note">
+              <span>토스페이먼츠에 결과를 확인하고 있어요. 몇 분 안에 자동으로 정리돼요.</span>
+              <button class="btn-text" data-reload style="color:inherit">새로고침</button>
+            </div>` : ""}
+        </article>`;
+    }
+
+    async function loadOrders() {
+      const root = $("#orders");
+      root.innerHTML = `<div class="skeleton" style="height:112px"></div><div class="skeleton" style="height:112px"></div>`;
+      try {
+        orders = await api("/api/me/orders");
+        root.innerHTML = orders.length
+          ? orders.map(orderItem).join("")
+          : `<div class="empty"><b>아직 결제한 클래스가 없어요</b><p>마음에 드는 클래스를 찾아보세요.</p><a class="btn" href="/">클래스 둘러보기</a></div>`;
+      } catch (e) {
+        root.innerHTML = `<div class="empty"><b>결제 내역을 불러오지 못했어요</b><p>${esc(errorMessage(e))}</p></div>`;
+      }
+    }
+
+    // ------------------------------------------------------------------ 환불
+
+    const dialog = $("#refund-dialog");
+    let refundOrderNo = null;
+
+    $("#orders").addEventListener("click", (e) => {
+      if (e.target.closest("[data-reload]")) return loadOrders();
+      const button = e.target.closest("[data-refund]");
+      if (!button) return;
+      refundOrderNo = button.dataset.refund;
+      const order = orders.find((o) => o.orderNo === refundOrderNo);
+      $("#refund-desc").textContent = `${order.classTitle} · ${won(order.totalAmount)} 전액이 결제한 카드로 환불돼요.`;
+      $("#reason").value = "";
+      $("#reason-count").textContent = "0";
+      $("#refund-error").classList.add("hidden");
+      dialog.showModal();
+      $("#reason").focus();
+    });
+
+    $("#reason").addEventListener("input", (e) => { $("#reason-count").textContent = e.target.value.length; });
+    $("#refund-cancel").addEventListener("click", () => dialog.close());
+
+    $("#refund-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const reason = $("#reason").value.trim();
+      if (!reason) {
+        $("#refund-error").textContent = "환불 사유를 입력해 주세요.";
+        $("#refund-error").classList.remove("hidden");
+        return;
+      }
+      const button = $("#refund-submit");
+      setLoading(button, true);
+      try {
+        const { status } = await request(`/api/orders/${encodeURIComponent(refundOrderNo)}/refund`, {
+          method: "POST", body: { reason },
+        });
+        dialog.close();
+        toast(status === 200 ? "환불이 완료됐어요." : "환불을 접수했어요. 몇 분 안에 처리돼요.");
+        loadOrders();
+      } catch (err) {
+        $("#refund-error").textContent = errorMessage(err, {
+          INVALID_STATE: "이미 수업을 시작했거나 사용한 회차가 있어서 환불할 수 없어요.",
+        });
+        $("#refund-error").classList.remove("hidden");
+      } finally {
+        setLoading(button, false);
+      }
+    });
+
+    // ------------------------------------------------------------------ 쿠폰함
+
+    const MY_COUPON_STATE = {
+      USED: "사용 완료",
+      RESERVED: "결제 진행 중",
+    };
+
+    function ticket(benefit, foot, off = false) {
+      return `
+        <div class="ticket ${off ? "off" : ""}">
+          <div class="ticket-value num">
+            <div>${couponValue(benefit)}<small>할인</small></div>
+          </div>
+          <div class="ticket-body">
+            <div class="ticket-name">${esc(benefit.name)}</div>
+            <div class="ticket-cond num">${esc(couponConditions(benefit))}</div>
+            ${benefit.description ? `<div class="ticket-cond">${esc(benefit.description)}</div>` : ""}
+            <div class="ticket-foot">${foot}</div>
+          </div>
+        </div>`;
+    }
+
+    function issuableTicket(c) {
+      let action;
+      if (c.issued) action = `<span class="badge green dot">받음</span>`;
+      else if (!c.issuable) action = `<span class="badge">${date(c.benefit.startDate)}부터 받을 수 있어요</span>`;
+      else action = `<button class="btn btn-sm btn-volt" data-issue="${c.couponId}">쿠폰 받기</button>`;
+      return ticket(c.benefit, `<span></span>${action}`, !c.issuable && !c.issued);
+    }
+
+    function myTicket(c) {
+      const label = c.usable
+        ? `<span class="badge green dot">사용 가능</span>`
+        : `<span class="badge">${MY_COUPON_STATE[c.state] ?? "사용 기간 아님"}</span>`;
+      return ticket(c.benefit, `<span></span>${label}`, !c.usable);
+    }
+
+    async function loadCoupons() {
+      const root = $("#coupons");
+      root.innerHTML = `<div class="skeleton" style="height:240px"></div>`;
+      try {
+        const [issuable, mine] = await Promise.all([api("/api/coupons"), api("/api/me/coupons")]);
+        const usableCount = mine.filter((c) => c.usable).length;
+        root.innerHTML = `
+          <h2 class="section-title">받을 수 있는 쿠폰 <span>${issuable.filter((c) => !c.issued && c.issuable).length}장</span></h2>
+          <div class="tickets">${issuable.length ? issuable.map(issuableTicket).join("") : `<p class="muted">지금 받을 수 있는 쿠폰이 없어요.</p>`}</div>
+          <h2 class="section-title">내 쿠폰 <span>사용 가능 ${usableCount}장</span></h2>
+          <div class="tickets">${mine.length ? mine.map(myTicket).join("") : `<p class="muted">아직 받은 쿠폰이 없어요.</p>`}</div>`;
+      } catch (e) {
+        root.innerHTML = `<div class="empty"><b>쿠폰을 불러오지 못했어요</b><p>${esc(errorMessage(e))}</p></div>`;
+      }
+    }
+
+    $("#coupons").addEventListener("click", async (e) => {
+      const button = e.target.closest("[data-issue]");
+      if (!button) return;
+      setLoading(button, true);
+      try {
+        await api(`/api/coupons/${button.dataset.issue}/issue`, { method: "POST" });
+        toast("쿠폰을 받았어요. 결제할 때 고를 수 있어요.");
+        loadCoupons();
+      } catch (err) {
+        setLoading(button, false);
+        toast(errorMessage(err, { INVALID_STATE: "사용 기간이 아닌 쿠폰이에요." }), "error");
+      }
+    });
+
+    // ------------------------------------------------------------------ 시작
+
+    header = await mountHeader(currentTab(), me) && $(".site-header");
+    window.addEventListener("hashchange", showTab);
+    showTab();
+  </script>
+</body>
+</html>

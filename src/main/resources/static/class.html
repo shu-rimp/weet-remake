@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>클래스 · weet</title>
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="https://js.tosspayments.com/v2/standard"></script>
+</head>
+<body>
+  <main class="container">
+    <a class="back" href="/">← 클래스 목록</a>
+    <div id="root"><div class="skeleton" style="height:420px"></div></div>
+  </main>
+
+  <script type="module">
+    import {
+      $, api, ApiError, esc, mountHeader, currentUser, loginUrl, toast, errorMessage, setLoading,
+      won, amountHtml, date, schedule, classStatus, TYPE_LABEL, weeks, couponConditions,
+    } from "/js/common.js";
+
+    const id = new URLSearchParams(location.search).get("id");
+    const me = await currentUser().catch(() => null);
+    mountHeader("classes", me);
+
+    let ptClass;
+    let coupons = [];
+
+    function facts(c) {
+      const left = Math.max(0, c.capacity - c.reservedCount);
+      const scheduleFact = c.type === "COUNT"
+        ? `<div class="fact"><dt>수업 횟수</dt><dd class="num">${c.count}회</dd></div>`
+        : `<div class="fact"><dt>기간</dt><dd class="num">${weeks(c.startDate, c.endDate)}주</dd></div>`;
+      return `
+        <dl class="facts">
+          <div class="fact"><dt>유형</dt><dd>${TYPE_LABEL[c.type]}</dd></div>
+          ${scheduleFact}
+          <div class="fact"><dt>남은 자리</dt><dd class="num">${left} / ${c.capacity}명</dd></div>
+        </dl>
+        ${c.type === "PERIOD" ? `<p class="muted num" style="font-size:14px">수업 기간 ${date(c.startDate)} ~ ${date(c.endDate)} · 시작일 전까지 전액 환불</p>`
+                              : `<p class="muted" style="font-size:14px">첫 수업 전까지 전액 환불</p>`}`;
+    }
+
+    function couponOptions() {
+      if (!coupons.length) {
+        return `<p class="muted" style="font-size:13px">사용할 수 있는 쿠폰이 없어요.</p>`;
+      }
+      const none = `
+        <label class="option">
+          <input type="radio" name="coupon" value="" checked>
+          <div class="option-main"><div class="option-name">쿠폰 사용 안 함</div></div>
+        </label>`;
+      return none + coupons.map((c) => {
+        const applicable = c.expectedDiscount != null;
+        return `
+          <label class="option ${applicable ? "" : "disabled"}">
+            <input type="radio" name="coupon" value="${c.memberCouponId}" ${applicable ? "" : "disabled"}>
+            <div class="option-main">
+              <div class="option-name">${esc(c.benefit.name)}</div>
+              <div class="option-sub">${applicable ? esc(couponConditions(c.benefit)) : notApplicableReason(c.benefit)}</div>
+            </div>
+            ${applicable ? `<span class="option-amount num">-${won(c.expectedDiscount)}</span>` : ""}
+          </label>`;
+      }).join("");
+    }
+
+    /** 서버가 expectedDiscount를 null로 준 이유: 최소 주문 금액 미달이거나, 할인 후 최소 결제 금액(100원) 미만 */
+    function notApplicableReason(benefit) {
+      const min = benefit.minimumOrderAmount;
+      return min != null && ptClass.amount < min
+        ? `${won(min)} 이상 클래스에 쓸 수 있어요`
+        : "할인하면 최소 결제 금액 100원 미만이에요";
+    }
+
+    function selectedCoupon() {
+      const value = document.querySelector('input[name="coupon"]:checked')?.value;
+      return value ? coupons.find((c) => String(c.memberCouponId) === value) : null;
+    }
+
+    function renderSummary() {
+      const discount = selectedCoupon()?.expectedDiscount ?? 0;
+      const total = ptClass.amount - discount;
+      $("#summary").innerHTML = `
+        <div class="summary-row"><span>클래스 금액</span><span class="num">${won(ptClass.amount)}</span></div>
+        ${discount ? `<div class="summary-row discount"><span>쿠폰 할인</span><span class="num">-${won(discount)}</span></div>` : ""}
+        <div class="summary-row total"><span>결제 금액</span><span class="num">${won(total)}</span></div>`;
+      const pay = $("#pay");
+      if (pay && !pay.disabled) pay.textContent = `${won(total)} 결제하기`;
+    }
+
+    function orderCard(c) {
+      const status = classStatus(c);
+      let action;
+      if (!status.open) {
+        action = `<button class="btn btn-block" disabled>${c.state === "CLOSED" ? "모집이 마감됐어요" : "정원이 다 찼어요"}</button>`;
+      } else if (!me) {
+        action = `<a class="btn btn-block" href="${esc(loginUrl())}">로그인하고 신청하기</a>`;
+      } else {
+        action = `<button class="btn btn-block" id="pay">결제하기</button>`;
+      }
+      return `
+        <aside class="panel order-card">
+          <span class="badge dot ${status.cls}">${status.text}</span>
+          <div class="price-big num" style="margin-top:10px">${amountHtml(c.amount)}</div>
+          <div class="muted num" style="font-size:13px">${schedule(c)}</div>
+          ${me && status.open ? `
+            <div class="section-label"><span>쿠폰</span><a href="/me.html#coupons">쿠폰 받으러 가기 →</a></div>
+            <div class="options" id="coupons">${couponOptions()}</div>
+            <div class="summary" id="summary"></div>` : ""}
+          ${action}
+          <p class="note">결제는 토스페이먼츠 결제창에서 진행돼요. 금액은 서버가 다시 계산해요.</p>
+        </aside>`;
+    }
+
+    function render(c) {
+      document.title = `${c.title} · weet`;
+      $("#root").innerHTML = `
+        <div class="detail">
+          <div>
+            <div class="detail-head">
+              <div style="display:flex; gap:6px"><span class="badge ${c.type === "PERIOD" ? "volt" : "ink"}">${TYPE_LABEL[c.type]}</span></div>
+              <h1>${esc(c.title)}</h1>
+              <div class="muted">${esc(c.trainerName)} 트레이너</div>
+            </div>
+            <section class="panel">
+              ${facts(c)}
+            </section>
+            <section class="panel">
+              <h2>클래스 소개</h2>
+              <p class="desc">${esc(c.description ?? "소개가 아직 없어요.")}</p>
+            </section>
+            <section class="panel">
+              <h2>트레이너</h2>
+              <div class="trainer">
+                <div class="avatar">${esc(c.trainerName.slice(0, 1))}</div>
+                <div>
+                  <div class="trainer-name">${esc(c.trainerName)}</div>
+                  ${c.trainerCareer ? `<div class="trainer-career">${esc(c.trainerCareer)}</div>` : ""}
+                  ${c.trainerIntro ? `<p class="trainer-intro">${esc(c.trainerIntro)}</p>` : ""}
+                </div>
+              </div>
+            </section>
+          </div>
+          ${orderCard(c)}
+        </div>`;
+
+      if ($("#summary")) {
+        renderSummary();
+        $("#coupons").addEventListener("change", renderSummary);
+      }
+      $("#pay")?.addEventListener("click", pay);
+    }
+
+    /** 실패해도 15분 뒤 만료 스케줄러가 정리하므로 에러는 무시한다 */
+    async function cancelOrder(orderNo) {
+      try {
+        await api(`/api/orders/${encodeURIComponent(orderNo)}/cancel`, { method: "POST" });
+      } catch {}
+    }
+
+    async function pay() {
+      const button = $("#pay");
+      setLoading(button, true, "결제창을 여는 중");
+      let order = null;
+      try {
+        // 1) 주문 생성: 서버가 금액을 계산하고 자리와 쿠폰을 잡아둔다
+        order = await api("/api/orders", {
+          method: "POST",
+          body: { ptClassId: ptClass.id, memberCouponId: selectedCoupon()?.memberCouponId ?? null },
+        });
+        // 2) 서버가 정한 주문번호와 금액으로 토스 결제창을 연다
+        const { clientKey } = await api("/api/config/toss");
+        const payment = TossPayments(clientKey).payment({ customerKey: TossPayments.ANONYMOUS });
+        await payment.requestPayment({
+          method: "CARD",
+          amount: { currency: "KRW", value: order.amount },
+          orderId: order.orderNo,
+          orderName: order.orderName,
+          successUrl: `${location.origin}/pay-success.html`,
+          failUrl: `${location.origin}/pay-fail.html`,
+        });
+      } catch (e) {
+        // 결제창을 닫았거나 열지 못했으면 잡아둔 자리와 쿠폰을 바로 푼다 (승인 전이라 돈은 나가지 않음)
+        if (order) await cancelOrder(order.orderNo);
+        setLoading(button, false);
+        renderSummary();
+        if (e?.code === "USER_CANCEL") {
+          toast("결제를 취소했어요.");
+        } else {
+          const message = e instanceof ApiError
+            ? errorMessage(e, { INVALID_STATE: "정원이 다 찼거나 모집이 끝난 클래스예요." })
+            : (e?.message ?? "결제창을 열지 못했어요.");   // 토스 SDK 오류
+          toast(message, "error");
+        }
+      }
+    }
+
+    try {
+      ptClass = await api(`/api/classes/${encodeURIComponent(id)}`);
+      if (me && classStatus(ptClass).open) {
+        coupons = (await api(`/api/me/coupons?ptClassId=${ptClass.id}`)).filter((c) => c.usable);
+      }
+      render(ptClass);
+    } catch (e) {
+      $("#root").innerHTML = `<div class="empty"><b>클래스를 찾을 수 없어요</b><p>${esc(errorMessage(e))}</p><a class="btn" href="/">목록으로</a></div>`;
+    }
+  </script>
+</body>
+</html>
