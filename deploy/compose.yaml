@@ -1,0 +1,43 @@
+# 운영 배포용 (루트의 compose.yaml은 로컬 개발용이라 따로 둔다)
+# 실행: deploy 폴더에서  docker compose up -d --build
+# 비밀 값은 같은 폴더의 .env에 둔다 (.env.example 참고, .env는 커밋하지 않음)
+name: weet
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: weet
+      POSTGRES_USER: weet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD를 .env에 넣어 주세요}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # 포트를 열지 않는다: 같은 네트워크의 app만 접근
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weet -d weet"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: ..
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/weet
+      SPRING_DATASOURCE_USERNAME: weet
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      TOSS_SECRET_KEY: ${TOSS_SECRET_KEY:?TOSS_SECRET_KEY를 .env에 넣어 주세요}
+      TOSS_CLIENT_KEY: ${TOSS_CLIENT_KEY:?TOSS_CLIENT_KEY를 .env에 넣어 주세요}
+      # 서버의 다른 서비스와 메모리를 나눠 쓰므로 힙 상한을 정해 둔다
+      JAVA_TOOL_OPTIONS: -Xms256m -Xmx512m
+    # 서버 안(nginx)에서만 접근: 외부에서 18080으로 직접 들어오지 못하게 127.0.0.1에만 묶는다
+    ports:
+      - "127.0.0.1:18080:8080"
+
+volumes:
+  pgdata:
