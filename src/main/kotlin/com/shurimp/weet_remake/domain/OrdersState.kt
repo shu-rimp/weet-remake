@@ -4,6 +4,7 @@ enum class OrdersState {
     PENDING,
     CONFIRMING,
     PAID,
+    REFUNDING,
     FAILED,
     EXPIRED,
     REFUNDED,

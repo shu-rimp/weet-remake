@@ -153,7 +153,7 @@ CREATE TABLE orders (
     CONSTRAINT fk_orders_member        FOREIGN KEY (member_id)        REFERENCES member (id),
     CONSTRAINT fk_orders_class         FOREIGN KEY (pt_class_id)         REFERENCES pt_class (id),
     CONSTRAINT fk_orders_member_coupon FOREIGN KEY (member_coupon_id) REFERENCES member_coupon (id),
-    CONSTRAINT ck_orders_state         CHECK (state IN ('PENDING', 'CONFIRMING', 'PAID', 'FAILED', 'EXPIRED', 'REFUNDED')),
+    CONSTRAINT ck_orders_state         CHECK (state IN ('PENDING', 'CONFIRMING', 'PAID', 'REFUNDING', 'FAILED', 'EXPIRED', 'REFUNDED')),
     -- 토스 orderId 규칙: 영문 대소문자·숫자·'-'·'_', 6~64자 (연동 시 문서로 재확인)
     CONSTRAINT ck_orders_order_no      CHECK (order_no ~ '^[A-Za-z0-9_-]{6,64}$'),
     CONSTRAINT ck_orders_amounts       CHECK (original_amount >= 0
@@ -167,15 +167,15 @@ CREATE TABLE orders (
 --    환불 시 쿠폰을 돌려줌
 CREATE UNIQUE INDEX uk_orders_active_coupon
     ON orders (member_coupon_id)
-    WHERE member_coupon_id IS NOT NULL AND state IN ('PENDING', 'CONFIRMING', 'PAID');
+    WHERE member_coupon_id IS NOT NULL AND state IN ('PENDING', 'CONFIRMING', 'PAID', 'REFUNDING');
 CREATE UNIQUE INDEX uk_orders_in_progress
     ON orders (member_id, pt_class_id)
     WHERE state IN ('PENDING', 'CONFIRMING');
 
 -- 만료 스케줄러: PENDING이면서 expires_at이 지난 주문
 CREATE INDEX ix_orders_pending_expires ON orders (expires_at) WHERE state = 'PENDING';
--- 복구 스케줄러: 토스 승인 결과를 모른 채 CONFIRMING에 멈춰 있는 주문
-CREATE INDEX ix_orders_confirming_updated ON orders (updated_at) WHERE state = 'CONFIRMING';
+-- 복구 스케줄러: 토스 승인 결과를 모른 채 멈춘 주문(CONFIRMING, REFUNDING)
+CREATE INDEX ix_orders_stuck_updated ON orders (updated_at) WHERE state IN ('CONFIRMING', 'REFUNDING');
 -- 내 결제 내역 (최신순)
 CREATE INDEX ix_orders_member ON orders (member_id, ordered_at DESC);
 CREATE INDEX ix_orders_class  ON orders (pt_class_id);

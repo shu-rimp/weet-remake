@@ -51,6 +51,7 @@ class Reservation(
     }
 
     fun useCount() {
+        check(order.state == OrdersState.PAID) { "order is not paid: ${order.state}" }
         check(state == ReservationState.ACTIVE) { "only active reservation can be used: $state" }
         val remaining = checkNotNull(remainingCount) { "only count type reservation allowed" }
         check(remaining > 0) { "no remaining count" }
@@ -67,5 +68,15 @@ class Reservation(
         check(state == ReservationState.ACTIVE) { "only active reservation can be canceled: $state" }
         state = ReservationState.CANCELED
         ptClass.release()
+    }
+
+    fun checkRefundable(today: LocalDate) {
+        check(state == ReservationState.ACTIVE) { "only active reservation can be refunded: $state" }
+        totalCount?.let {
+            check(remainingCount == it) { "used reservation cannot be refunded" }
+        }
+        startDate?.let {
+            check(today.isBefore(it)) { "started reservation cannot be refunded: $it" }
+        }
     }
 }

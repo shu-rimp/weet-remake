@@ -10,6 +10,7 @@ data class TossPaymentResponse(
     val totalAmount: Int,
     val approvedAt: OffsetDateTime?, // "2026-11-30T10:00:00+09:00", 승인되지 않은 결제는 null
     val failure: TossErrorResponse?,
+    val cancels: List<TossCancel>? = null
 ) {
     fun toSuccess() =
         TossConfirmResult.Success(

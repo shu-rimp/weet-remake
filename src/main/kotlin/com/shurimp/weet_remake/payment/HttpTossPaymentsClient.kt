@@ -67,4 +67,30 @@ class HttpTossPaymentsClient(
         } catch (e: Exception) {
             TossLookupResult.Unknown(e)
         }
+
+    override fun cancel(
+        paymentKey: String,
+        reason: String
+    ): TossCancelResult =
+        try {
+            val res = restClient.post()
+                .uri("/v1/payments/{paymentKey}/cancel", paymentKey)
+                .body(mapOf("cancelReason" to reason))
+                .retrieve()
+                .body<TossPaymentResponse>()!!
+
+            TossCancelResult.Success(res)
+        } catch (e: HttpClientErrorException) {
+            val error = runCatching {
+                e.getResponseBodyAs(TossErrorResponse::class.java)
+            }.getOrNull()
+
+            when (error?.code) {
+                "ALREADY_CANCELED_PAYMENT" -> TossCancelResult.Unknown(e)
+                null -> TossCancelResult.Unknown(e)
+                else -> TossCancelResult.Failure(error.code, error.message)
+            }
+        } catch (e: Exception) {
+            TossCancelResult.Unknown(e)
+        }
 }

@@ -61,10 +61,9 @@ class Payment(
     fun cancel(tossStatus: String, canceledAt: Instant, reason: String) {
         check(this.canceledAt == null) { "payment already canceled" }
         require(!canceledAt.isBefore(paidAt)) { "canceledAt must not be before paidAt: $paidAt" }
-        check(order.state == OrdersState.PAID) { "order must be paid before cancel payment: ${order.state}" }
+        check(order.state == OrdersState.REFUNDING) { "order must be refunding: ${order.state}" }
         require(tossStatus == CANCELED) { "only CANCELED state is allowed: $tossStatus" }
-        require(reason.isNotBlank()) { "reason must not be blank" }
-        require(reason.length <= 200) { "reason must be at most 200 characters: ${reason.length}" }
+        validateCancelReason(reason)
 
         this.state = tossStatus
         this.canceledAt = canceledAt
@@ -74,5 +73,10 @@ class Payment(
     companion object {
         private const val DONE = "DONE"
         private const val CANCELED = "CANCELED"
+
+        fun validateCancelReason(reason: String) {
+            require(reason.isNotBlank()) { "reason must not be blank" }
+            require(reason.length <= 200) { "reason must be at most 200 characters: ${reason.length}" }
+        }
     }
 }

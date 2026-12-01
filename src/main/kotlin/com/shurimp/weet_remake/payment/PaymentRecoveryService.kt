@@ -14,6 +14,7 @@ class PaymentRecoveryService(
     private val ordersRepository: OrdersRepository,
     private val paymentTxService: PaymentTxService,
     private val tossPaymentsClient: TossPaymentsClient,
+    private val refundTxService: RefundTxService,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -45,6 +46,40 @@ class PaymentRecoveryService(
                 fail(target, payment.failure?.message ?: "toss status: ${payment.status}")
             else -> { // IN_PROGRESS: 토스가 EXPIRED로 바꿀 때까지 스킵
                 log.warn("payment not recoverable yet: orderNo={}, status={}", target.orderNo, payment.status)
+                RecoveryResult.SKIPPED
+            }
+        }
+    }
+
+    @Transactional(readOnly = true)
+    fun findRefundTargets(now: Instant, limit: Int): List<RecoveryTarget> =
+        ordersRepository.findRecoveryTargets(
+            OrdersState.REFUNDING,
+            now.minus(STALE_AFTER),
+            PageRequest.of(0, limit)
+        )
+
+    fun recoverRefund(target: RecoveryTarget): RecoveryResult {
+        val payment = when (val result = tossPaymentsClient.getPayment(target.orderNo)) {
+            is TossLookupResult.Found -> result.payment
+            else -> {
+                log.warn("cannot lookup refunding payment: orderNo={}, result={}", target.orderNo, result)
+                return RecoveryResult.SKIPPED
+            }
+        }
+
+        check(payment.orderId == target.orderNo) { "orderId mismatch: ${payment.orderId} != ${target.orderNo}" }
+        return when (payment.status) {
+            "CANCELED" -> {
+                refundTxService.completeRefund(target.orderId, target.ptClassId, target.memberCouponId, payment)
+                RecoveryResult.REFUNDED
+            }
+            "DONE" -> { // 취소가 안됨. 돈이 그대로이므로 PAID로 되돌림
+                refundTxService.revertRefund(target.orderId)
+                RecoveryResult.REVERTED
+            }
+            else -> {
+                log.warn("refund not recoverable: orderNo={}, status={}", target.orderNo, payment.status)
                 RecoveryResult.SKIPPED
             }
         }

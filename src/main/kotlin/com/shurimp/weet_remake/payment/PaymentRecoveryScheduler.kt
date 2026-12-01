@@ -15,7 +15,8 @@ class PaymentRecoveryScheduler(
 
     @Scheduled(fixedDelay = 60_000)
     fun recoverPayments() {
-        val targets = paymentRecoveryService.findTargets(Instant.now(clock), BATCH_SIZE)
+        val now = Instant.now(clock)
+        val targets = paymentRecoveryService.findTargets(now, BATCH_SIZE)
 
         for (target in targets) {
             try {
@@ -26,6 +27,18 @@ class PaymentRecoveryScheduler(
                 }
             } catch (e: Exception) {
                 log.error("payment recovery failed: orderNo={}", target.orderNo, e)
+            }
+        }
+
+        for (target in paymentRecoveryService.findRefundTargets(now, BATCH_SIZE)) {
+            try {
+                val result = paymentRecoveryService.recoverRefund(target)
+
+                if (result != RecoveryResult.SKIPPED) {
+                    log.info("refund recovered: orderNo={}, result={}", target.orderNo, result)
+                }
+            } catch (e: Exception) {
+                log.error("refund recover failed: orderNo={}", target.orderNo, e)
             }
         }
     }

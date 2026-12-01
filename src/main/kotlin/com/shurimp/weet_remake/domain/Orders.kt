@@ -115,11 +115,24 @@ class Orders(
     }
 
     /** 환불 */
-    fun refund() {
+    fun startRefund() {
         check(state == OrdersState.PAID) { "only paid order can be refunded: $state" }
+
+        changeState(OrdersState.REFUNDING)
+    }
+
+    fun refund() {
+        check(state == OrdersState.REFUNDING) { "only refunding order can be refunded: $state" }
 
         memberCoupon?.restore()
         changeState(OrdersState.REFUNDED)
+    }
+
+    /** 취소 요청을 거절했을 때 */
+    fun cancelRefund() {
+        check(state == OrdersState.REFUNDING) { "only refunding order can be reverted: $state" }
+
+        changeState(OrdersState.PAID)
     }
 
     private fun changeState(nextState: OrdersState) {
