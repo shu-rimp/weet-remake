@@ -41,18 +41,30 @@ class HttpTossPaymentsClient(
                 .retrieve()
                 .body<TossPaymentResponse>()!!
 
-            TossConfirmResult.Success(
-                paymentKey = res.paymentKey,
-                totalAmount = res.totalAmount,
-                method = res.method,
-                approvedAt = res.approvedAt.toInstant(),
-                status = res.status,
-            )
+            res.toSuccess()
         } catch (e: HttpClientErrorException) {
             val error = runCatching { e.getResponseBodyAs(TossErrorResponse::class.java) }.getOrNull()
 
             TossConfirmResult.Failure(error?.code ?: "UNKNOWN", error?.message ?: e.message.orEmpty())
         } catch (e: Exception) {
             TossConfirmResult.Unknown(e)
+        }
+
+    override fun getPayment(orderNo: String): TossLookupResult =
+        try {
+            val res = restClient.get()
+                .uri("/v1/payments/orders/{orderId}", orderNo)
+                .retrieve()
+                .body<TossPaymentResponse>()!!
+
+            TossLookupResult.Found(res)
+        } catch (e: HttpClientErrorException) {
+            val code = runCatching {
+                e.getResponseBodyAs(TossErrorResponse::class.java)?.code
+            }.getOrNull()
+            if (code == "NOT_FOUND_PAYMENT") TossLookupResult.NotFound
+            else TossLookupResult.Unknown(e)
+        } catch (e: Exception) {
+            TossLookupResult.Unknown(e)
         }
 }

@@ -8,5 +8,17 @@ data class TossPaymentResponse(
     val status: String,
     val method: String?,
     val totalAmount: Int,
-    val approvedAt: OffsetDateTime, // "2026-11-30T10:00:00+09:00"
-)
+    val approvedAt: OffsetDateTime?, // "2026-11-30T10:00:00+09:00", 승인되지 않은 결제는 null
+    val failure: TossErrorResponse?,
+) {
+    fun toSuccess() =
+        TossConfirmResult.Success(
+            paymentKey = paymentKey,
+            totalAmount = totalAmount,
+            method = method,
+            approvedAt = checkNotNull(approvedAt) {
+                "approved payment without approvedAt: $orderId"
+            }.toInstant(),
+            status = status,
+        )
+}

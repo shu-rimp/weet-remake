@@ -174,6 +174,8 @@ CREATE UNIQUE INDEX uk_orders_in_progress
 
 -- 만료 스케줄러: PENDING이면서 expires_at이 지난 주문
 CREATE INDEX ix_orders_pending_expires ON orders (expires_at) WHERE state = 'PENDING';
+-- 복구 스케줄러: 토스 승인 결과를 모른 채 CONFIRMING에 멈춰 있는 주문
+CREATE INDEX ix_orders_confirming_updated ON orders (updated_at) WHERE state = 'CONFIRMING';
 -- 내 결제 내역 (최신순)
 CREATE INDEX ix_orders_member ON orders (member_id, ordered_at DESC);
 CREATE INDEX ix_orders_class  ON orders (pt_class_id);
