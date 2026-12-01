@@ -1,9 +1,11 @@
 package com.shurimp.weet_remake.web
 
 import com.shurimp.weet_remake.TestcontainersConfiguration
+import com.shurimp.weet_remake.domain.Coupon
 import com.shurimp.weet_remake.domain.Member
 import com.shurimp.weet_remake.domain.MemberRole
 import com.shurimp.weet_remake.domain.PtClass
+import com.shurimp.weet_remake.domain.PtClassState
 import com.shurimp.weet_remake.domain.PtClassType
 import com.shurimp.weet_remake.domain.Trainer
 import com.shurimp.weet_remake.payment.FakeTossConfig
@@ -49,6 +51,8 @@ class WebApiIntegrationTest @Autowired constructor(
     @BeforeEach
     fun resetToss() = toss.reset()
 
+    /** V2 시드 데이터가 목록 결과에 섞이지 않게 테스트 전에도 비운다 */
+    @BeforeEach
     @AfterEach
     fun cleanUp() {
         jdbcTemplate.execute(
@@ -89,15 +93,37 @@ class WebApiIntegrationTest @Autowired constructor(
         return LoggedIn(id, result.request.getSession(false) as MockHttpSession)
     }
 
-    private fun savePtClass(capacity: Int = 10): Long = transactionTemplate.execute {
+    private fun savePtClass(capacity: Int = 10, amount: Int = 100000): Long = transactionTemplate.execute {
         val trainerMember = Member(
             email = "${UUID.randomUUID()}@test.com", name = "트레이너", role = MemberRole.TRAINER, password = "x",
         ).also { em.persist(it) }
         val trainer = Trainer(member = trainerMember).also { em.persist(it) }
         PtClass(
             trainer = trainer, type = PtClassType.COUNT, title = "횟수제 PT",
-            count = 10, amount = 100000, capacity = capacity,
+            count = 10, amount = amount, capacity = capacity,
         ).also { em.persist(it) }.id!!
+    }!!
+
+    private fun saveCoupon(name: String, discountAmount: Int, minimumOrderAmount: Int? = null): Long =
+        transactionTemplate.execute {
+            Coupon(name = name, discountAmount = discountAmount, minimumOrderAmount = minimumOrderAmount)
+                .also { em.persist(it) }.id!!
+        }!!
+
+    private fun saveClass(title: String, type: PtClassType, state: PtClassState): Long = transactionTemplate.execute {
+        val trainerMember = Member(
+            email = "${UUID.randomUUID()}@test.com", name = "김하늘", role = MemberRole.TRAINER, password = "x",
+        ).also { em.persist(it) }
+        val trainer = Trainer(member = trainerMember, intro = "소개").also { em.persist(it) }
+        when (type) {
+            PtClassType.COUNT -> PtClass(
+                trainer = trainer, type = type, title = title, count = 10, amount = 100000, capacity = 5, state = state,
+            )
+            PtClassType.PERIOD -> PtClass(
+                trainer = trainer, type = type, title = title, amount = 200000, capacity = 5, state = state,
+                startDate = java.time.LocalDate.of(2027, 1, 1), endDate = java.time.LocalDate.of(2027, 1, 31),
+            )
+        }.also { em.persist(it) }.id!!
     }!!
 
     private fun createOrder(user: LoggedIn, ptClassId: Long): JsonNode =
@@ -176,7 +202,7 @@ class WebApiIntegrationTest @Autowired constructor(
 
             getWith("/api/config/toss").andExpect {
                 status { isOk() }
-                jsonPath("$.clientKey") { value("test_ck_dummy") }
+                jsonPath("$.clientKey") { value("test") }
             }
         }
 
@@ -198,6 +224,64 @@ class WebApiIntegrationTest @Autowired constructor(
             mockMvc.post("/api/auth/logout") { session = user.session }.andExpect { status { isNoContent() } }
 
             getWith("/api/auth/me", user.session).andExpect { status { isUnauthorized() } }
+        }
+    }
+
+    @Nested
+    inner class 체험하기 {
+
+        private fun startDemo(session: MockHttpSession = MockHttpSession()): LoggedIn {
+            val body = mockMvc.post("/api/auth/demo") { this.session = session }
+                .andExpect { status { isCreated() } }.body()
+            return LoggedIn(body["id"].asLong(), session)
+        }
+
+        @Test
+        fun `체험하기를 누르면 로그인 없이 새 체험 회원이 만들어지고 바로 로그인된다`() {
+            val session = MockHttpSession()
+            val before = session.id
+
+            val demo = startDemo(session)
+
+            assertNotEquals(before, session.id) // 세션 고정 공격 방지
+            getWith("/api/auth/me", demo.session).andExpect {
+                status { isOk() }
+                jsonPath("$.id") { value(demo.memberId) }
+                jsonPath("$.name") { value("체험회원") }
+                jsonPath("$.role") { value("MEMBER") }
+                jsonPath("$.email") { value(org.hamcrest.Matchers.matchesPattern("guest-[a-z0-9_-]{12}@demo\\.invalid")) }
+            }
+        }
+
+        @Test
+        fun `체험 회원끼리는 서로 막히지 않고 각자 같은 쿠폰을 받아 같은 클래스를 결제한다`() {
+            val ptClassId = savePtClass()
+            val couponId = saveCoupon("5000원 할인", 5000)
+            val (a, b) = startDemo() to startDemo()
+            assertNotEquals(a.memberId, b.memberId)
+
+            for (user in listOf(a, b)) {
+                val memberCouponId = postJson("/api/coupons/$couponId/issue", "", user.session)
+                    .andExpect { status { isCreated() } }.body()["memberCouponId"].asLong()
+                val order = postJson(
+                    "/api/orders", json("ptClassId" to ptClassId, "memberCouponId" to memberCouponId), user.session,
+                ).andExpect { status { isCreated() } }.body()
+                confirm(user, order["orderNo"].asString(), order["amount"].asInt()).andExpect { status { isOk() } }
+            }
+
+            // 결제 내역도 각자 자기 것만 보인다
+            getWith("/api/me/orders", a.session).andExpect { jsonPath("$.length()") { value(1) } }
+            getWith("/api/me/orders", b.session).andExpect { jsonPath("$.length()") { value(1) } }
+        }
+
+        @Test
+        fun `체험 회원은 비밀번호를 아무도 모르므로 로그인으로 다시 들어올 수 없다`() {
+            val demo = startDemo()
+            val email = getWith("/api/auth/me", demo.session).body()["email"].asString()
+
+            login(email, "password123").andExpect { status { isUnauthorized() } }
+            val hash = jdbcTemplate.queryForObject("select password from member where email = ?", String::class.java, email)!!
+            assertEquals(true, hash.startsWith("$2")) { "무작위 비밀번호도 BCrypt 해시로 저장해야 함" }
         }
     }
 
@@ -282,6 +366,41 @@ class WebApiIntegrationTest @Autowired constructor(
         }
 
         @Test
+        fun `결제창을 닫고 취소하면 204이고 같은 클래스를 바로 다시 주문할 수 있다`() {
+            val me = signupAndLogin()
+            val ptClassId = savePtClass()
+            val orderNo = createOrder(me, ptClassId)["orderNo"].asString()
+
+            postJson("/api/orders", json("ptClassId" to ptClassId), me.session).andExpect {
+                status { isConflict() }
+                jsonPath("$.code") { value("ORDER_IN_PROGRESS") }
+            }
+
+            postJson("/api/orders/$orderNo/cancel", "", signupAndLogin().session).andExpect { status { isNotFound() } }
+            postJson("/api/orders/$orderNo/cancel", "", me.session).andExpect { status { isNoContent() } }
+
+            postJson("/api/orders", json("ptClassId" to ptClassId), me.session).andExpect { status { isCreated() } }
+        }
+
+        @Test
+        fun `결제창을 닫아 취소한 주문은 내역에 없고, 토스가 거절한 주문은 결제 실패로 보인다`() {
+            val me = signupAndLogin()
+            val canceled = createOrder(me, savePtClass())["orderNo"].asString()
+            postJson("/api/orders/$canceled/cancel", "", me.session).andExpect { status { isNoContent() } }
+
+            val rejected = createOrder(me, savePtClass())
+            toss.next = { _, _, _ -> TossConfirmResult.Failure("REJECT_CARD_COMPANY", "카드사에서 거절했습니다") }
+            confirm(me, rejected["orderNo"].asString(), rejected["amount"].asInt())
+                .andExpect { status { isBadRequest() } }
+
+            getWith("/api/me/orders", me.session).andExpect {
+                jsonPath("$.length()") { value(1) }
+                jsonPath("$[0].orderNo") { value(rejected["orderNo"].asString()) }
+                jsonPath("$[0].state") { value("FAILED") }
+            }
+        }
+
+        @Test
         fun `정원이 찬 클래스를 주문하면 409`() {
             val ptClassId = savePtClass(capacity = 1)
             createOrder(signupAndLogin(), ptClassId)
@@ -313,6 +432,135 @@ class WebApiIntegrationTest @Autowired constructor(
             confirm(me, order["orderNo"].asString(), order["amount"].asInt()).andExpect {
                 status { isAccepted() }
                 jsonPath("$.result") { value("CONFIRMING") }
+            }
+        }
+    }
+
+    @Nested
+    inner class 클래스와_쿠폰 {
+
+        @Test
+        fun `클래스 목록은 로그인 없이 조건과 페이지로 조회한다`() {
+            saveClass("횟수 모집", PtClassType.COUNT, PtClassState.RECRUITING)
+            val period = saveClass("기간 모집", PtClassType.PERIOD, PtClassState.RECRUITING)
+            saveClass("기간 마감", PtClassType.PERIOD, PtClassState.CLOSED)
+
+            getWith("/api/classes?type=PERIOD&recruitingOnly=true").andExpect {
+                status { isOk() }
+                jsonPath("$.content.length()") { value(1) }
+                jsonPath("$.content[0].id") { value(period) }
+                jsonPath("$.content[0].trainerName") { value("김하늘") }
+                jsonPath("$.totalElements") { value(1) }
+                jsonPath("$.page") { value(0) }
+            }
+            getWith("/api/classes?size=2").andExpect {
+                jsonPath("$.content.length()") { value(2) }
+                jsonPath("$.totalElements") { value(3) }
+                jsonPath("$.totalPages") { value(2) }
+            }
+        }
+
+        @Test
+        fun `클래스 상세는 트레이너 소개까지 주고, 없는 클래스는 404`() {
+            val id = saveClass("기간 모집", PtClassType.PERIOD, PtClassState.RECRUITING)
+
+            getWith("/api/classes/$id").andExpect {
+                status { isOk() }
+                jsonPath("$.title") { value("기간 모집") }
+                jsonPath("$.trainerIntro") { value("소개") }
+                jsonPath("$.startDate") { value("2027-01-01") }
+            }
+            getWith("/api/classes/9999").andExpect {
+                status { isNotFound() }
+                jsonPath("$.code") { value("NOT_FOUND") }
+            }
+        }
+
+        @Test
+        fun `쿠폰 목록은 로그인해야 볼 수 있다`() {
+            getWith("/api/coupons").andExpect { status { isUnauthorized() } }
+            getWith("/api/me/coupons").andExpect { status { isUnauthorized() } }
+        }
+
+        @Test
+        fun `쿠폰을 받으면 목록에 받음으로 표시되고, 다시 받으면 409`() {
+            val me = signupAndLogin()
+            val couponId = saveCoupon("5000원 할인", 5000)
+
+            getWith("/api/coupons", me.session).andExpect {
+                jsonPath("$[0].issued") { value(false) }
+                jsonPath("$[0].issuable") { value(true) }
+            }
+
+            postJson("/api/coupons/$couponId/issue", "", me.session).andExpect { status { isCreated() } }
+
+            getWith("/api/coupons", me.session).andExpect { jsonPath("$[0].issued") { value(true) } }
+            postJson("/api/coupons/$couponId/issue", "", me.session).andExpect {
+                status { isConflict() }
+                jsonPath("$.code") { value("ALREADY_ISSUED") }
+            }
+        }
+
+        @Test
+        fun `내 쿠폰함에 클래스를 주면 예상 할인 금액을 서버가 계산하고, 최소 금액 미달이면 null`() {
+            val me = signupAndLogin()
+            val ptClassId = savePtClass()   // 100,000원
+            val ok = saveCoupon("5000원 할인", 5000)
+            val tooHigh = saveCoupon("30만 원 이상", 20000, minimumOrderAmount = 300000)
+            postJson("/api/coupons/$ok/issue", "", me.session)
+            postJson("/api/coupons/$tooHigh/issue", "", me.session)
+
+            val rows = getWith("/api/me/coupons?ptClassId=$ptClassId", me.session)
+                .andExpect { status { isOk() } }.body()
+            val byName = rows.associateBy { it["benefit"]["name"].asString() }
+
+            assertEquals(5000, byName.getValue("5000원 할인")["expectedDiscount"].asInt())
+            assertEquals(true, byName.getValue("30만 원 이상")["expectedDiscount"].isNull)
+            assertEquals(true, byName.getValue("30만 원 이상")["usable"].asBoolean())
+        }
+
+        @Test
+        fun `할인 후 금액이 최소 결제 금액 100원보다 작아지는 쿠폰은 예상 할인이 null이고 주문하면 400`() {
+            val me = signupAndLogin()
+            val coupon = saveCoupon("5000원 할인", 5000)
+            val memberCouponId = postJson("/api/coupons/$coupon/issue", "", me.session).body()["memberCouponId"].asLong()
+            val cheap = savePtClass(amount = 5099)    // 할인하면 99원
+            val boundary = savePtClass(amount = 5100) // 할인하면 딱 100원
+
+            fun expected(ptClassId: Long) =
+                getWith("/api/me/coupons?ptClassId=$ptClassId", me.session).body()[0]["expectedDiscount"]
+
+            assertEquals(true, expected(cheap).isNull)
+            assertEquals(5000, expected(boundary).asInt())
+
+            postJson("/api/orders", json("ptClassId" to cheap, "memberCouponId" to memberCouponId), me.session)
+                .andExpect {
+                    status { isBadRequest() }
+                    jsonPath("$.code") { value("INVALID_REQUEST") }
+                }
+            postJson("/api/orders", json("ptClassId" to boundary, "memberCouponId" to memberCouponId), me.session)
+                .andExpect {
+                    status { isCreated() }
+                    jsonPath("$.amount") { value(100) }
+                }
+        }
+
+        @Test
+        fun `주문에 쓴 쿠폰은 쿠폰함에서 사용할 수 없음으로 바뀐다`() {
+            val me = signupAndLogin()
+            val ptClassId = savePtClass()
+            val couponId = saveCoupon("5000원 할인", 5000)
+            val memberCouponId = postJson("/api/coupons/$couponId/issue", "", me.session).body()["memberCouponId"].asLong()
+
+            postJson("/api/orders", json("ptClassId" to ptClassId, "memberCouponId" to memberCouponId), me.session)
+                .andExpect {
+                    status { isCreated() }
+                    jsonPath("$.amount") { value(95000) }
+                }
+
+            getWith("/api/me/coupons", me.session).andExpect {
+                jsonPath("$[0].state") { value("RESERVED") }
+                jsonPath("$[0].usable") { value(false) }
             }
         }
     }
