@@ -4,6 +4,7 @@ import com.shurimp.weet_remake.domain.Orders
 import com.shurimp.weet_remake.domain.OrdersState
 import com.shurimp.weet_remake.payment.RecoveryTarget
 import com.shurimp.weet_remake.service.ExpirationTarget
+import com.shurimp.weet_remake.service.MyOrderRow
 import jakarta.persistence.LockModeType
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
@@ -43,4 +44,18 @@ interface OrdersRepository : JpaRepository<Orders, Long> {
         order by o.updatedAt
     """)
     fun findRecoveryTargets(state: OrdersState, before: Instant, pageable: Pageable): List<RecoveryTarget>
+
+    /** 내 결제 내역: 결제를 시도한 주문만 (ix_orders_member 사용) */
+    @Query("""
+        select new com.shurimp.weet_remake.service.MyOrderRow(
+            o.orderNo, c.title, c.type, o.originalAmount, o.discountAmount, o.totalAmount,
+            o.state, o.orderedAt, p.paidAt, p.canceledAt
+        )
+        from Orders o
+        join o.ptClass c
+        left join Payment p on p.order = o
+        where o.member.id = :memberId and o.state in :states
+        order by o.orderedAt desc
+    """)
+    fun findMyOrders(memberId: Long, states: Collection<OrdersState>, pageable: Pageable): List<MyOrderRow>
 }
