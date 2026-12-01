@@ -20,6 +20,8 @@ import jakarta.persistence.EntityManager
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
@@ -276,6 +278,127 @@ class PaymentConfirmIntegrationTest @Autowired constructor(
 
             assertEquals(ConfirmPaymentResult.PAID, confirming.get(10, TimeUnit.SECONDS))
             assertEquals(OrdersState.PAID, orderState(o.order.orderNo))
+        }
+    }
+
+    @Nested
+    inner class 결제창_취소 {
+
+        private fun Ordered.cancel() = orderService.cancelPending(memberId, order.orderNo)
+
+        @Test
+        fun `결제 대기 주문을 취소하면 FAILED가 되고 자리와 쿠폰이 바로 풀린다`() {
+            val o = Ordered()
+
+            o.cancel()
+
+            assertEquals(OrdersState.FAILED, orderState(o.order.orderNo))
+            assertEquals("USER_CANCEL", failReason(o.order.orderNo))
+            assertEquals(0, reservedCount(o.ptClassId))
+            assertEquals(MemberCouponState.UNUSED, couponState(o.memberCouponId!!))
+        }
+
+        @Test
+        fun `취소하면 15분을 기다리지 않고 같은 쿠폰으로 다시 주문할 수 있다`() {
+            val o = Ordered()
+            o.cancel()
+
+            val again = orderService.createOrder(o.memberId, o.ptClassId, o.memberCouponId)
+
+            assertEquals(95000, again.amount)
+            assertEquals(1, reservedCount(o.ptClassId))
+            assertEquals(MemberCouponState.RESERVED, couponState(o.memberCouponId!!))
+        }
+
+        @Test
+        fun `남의 주문이나 없는 주문이면 NotFound이고 주문은 그대로다`() {
+            val o = Ordered()
+
+            assertFailsWith<NotFoundException> { orderService.cancelPending(saveMember(), o.order.orderNo) }
+            assertFailsWith<NotFoundException> { orderService.cancelPending(o.memberId, "no-such-order") }
+
+            assertEquals(OrdersState.PENDING, orderState(o.order.orderNo))
+            assertEquals(1, reservedCount(o.ptClassId))
+        }
+
+        @Test
+        fun `여러 번 취소해도 자리는 한 번만 풀린다`() {
+            val o = Ordered()
+            orderService.createOrder(saveMember(), o.ptClassId, null) // 다른 회원이 잡은 자리 1개
+
+            o.cancel()
+            o.cancel()
+
+            assertEquals(1, reservedCount(o.ptClassId))
+        }
+
+        @Test
+        fun `토스 승인을 기다리는 중에 취소가 오면 무시하고 결제가 끝난다`() {
+            val o = Ordered()
+            val tossEntered = CountDownLatch(1)
+            val releaseToss = CountDownLatch(1)
+            toss.next = { key, no, amount ->
+                tossEntered.countDown()
+                releaseToss.await(10, TimeUnit.SECONDS)
+                FakeTossPaymentsClient.approve(key, no, amount)
+            }
+
+            val confirming = CompletableFuture.supplyAsync { o.confirm() }
+            try {
+                tossEntered.await(5, TimeUnit.SECONDS)
+
+                o.cancel() // CONFIRMING이므로 아무것도 바꾸지 않아야 한다
+
+                assertEquals(OrdersState.CONFIRMING, orderState(o.order.orderNo))
+                assertEquals(1, reservedCount(o.ptClassId))
+                assertEquals(MemberCouponState.RESERVED, couponState(o.memberCouponId!!))
+            } finally {
+                releaseToss.countDown()
+            }
+
+            assertEquals(ConfirmPaymentResult.PAID, confirming.get(10, TimeUnit.SECONDS))
+            assertEquals(MemberCouponState.USED, couponState(o.memberCouponId!!))
+        }
+
+        @Test
+        fun `취소된 주문에 승인 요청이 와도 토스를 부르지 않는다`() {
+            val o = Ordered()
+            o.cancel()
+
+            assertFailsWith<IllegalStateException> { o.confirm() }
+
+            assertEquals(0, toss.calls.get())
+            assertEquals(OrdersState.FAILED, orderState(o.order.orderNo))
+        }
+
+        @Test
+        fun `취소와 승인이 동시에 와도 결제 완료나 취소 중 하나로만 끝난다`() {
+            repeat(10) {
+                val o = Ordered()
+                val callsBefore = toss.calls.get()
+                val start = CountDownLatch(1)
+
+                val canceling = CompletableFuture.runAsync { start.await(); o.cancel() }
+                val confirming = CompletableFuture.supplyAsync { start.await(); runCatching { o.confirm() } }
+                start.countDown()
+                canceling.get(10, TimeUnit.SECONDS)
+                val confirmed = confirming.get(10, TimeUnit.SECONDS)
+
+                when (orderState(o.order.orderNo)) {
+                    OrdersState.PAID -> {
+                        assertEquals(ConfirmPaymentResult.PAID, confirmed.getOrNull())
+                        assertEquals(MemberCouponState.USED, couponState(o.memberCouponId!!))
+                        assertEquals(1, reservedCount(o.ptClassId))
+                    }
+                    OrdersState.FAILED -> {
+                        assertTrue(confirmed.exceptionOrNull() is IllegalStateException)
+                        assertEquals(callsBefore, toss.calls.get()) // 취소가 이겼으면 토스는 불리지 않는다
+                        assertEquals(MemberCouponState.UNUSED, couponState(o.memberCouponId!!))
+                        assertEquals(0, reservedCount(o.ptClassId))
+                    }
+                    else -> fail("예상하지 못한 상태: ${orderState(o.order.orderNo)}")
+                }
+            }
         }
     }
 }

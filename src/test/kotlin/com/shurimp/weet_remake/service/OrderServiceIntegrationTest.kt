@@ -160,6 +160,17 @@ class OrderServiceIntegrationTest @Autowired constructor(
         }
 
         @Test
+        fun `주문번호는 주문일과 헷갈리는 글자를 뺀 무작위 8자리로 만든다`() {
+            val ptClassId = savePtClass(capacity = 20)
+            val orderNos = (1..20).map { orderService.createOrder(saveMember(), ptClassId, null).orderNo }
+
+            val datePart = today.format(java.time.format.DateTimeFormatter.ofPattern("yyMMdd"))
+            val pattern = Regex("""$datePart-[0-9A-HJKMNP-TV-Z]{8}""")
+            orderNos.forEach { assertTrue(pattern.matches(it)) { "주문번호 형식이 다름: $it" } }
+            assertEquals(20, orderNos.toSet().size)
+        }
+
+        @Test
         fun `쿠폰을 쓰면 할인된 금액을 돌려주고 쿠폰이 선점된다`() {
             val memberId = saveMember()
             val ptClassId = savePtClass()
@@ -250,6 +261,21 @@ class OrderServiceIntegrationTest @Autowired constructor(
             assertEquals(MemberCouponState.UNUSED, couponState(memberCouponId))
             assertEquals(0, reservedCount(ptClassId))
             assertEquals(0, orderCount(ptClassId))
+        }
+
+        @Test
+        fun `할인 후 금액이 최소 결제 금액 100원보다 작으면 주문하지 않고 쿠폰과 자리가 그대로다`() {
+            val memberId = saveMember()
+            val ptClassId = savePtClass(amount = 100)
+            val memberCouponId = amountCoupon(memberId) // 5000원 할인 -> 0원
+
+            assertFailsWith<IllegalArgumentException> { orderService.createOrder(memberId, ptClassId, memberCouponId) }
+            assertEquals(MemberCouponState.UNUSED, couponState(memberCouponId))
+            assertEquals(0, reservedCount(ptClassId))
+            assertEquals(0, orderCount(ptClassId))
+
+            // 쿠폰 없이 100원은 주문할 수 있다
+            assertEquals(100, orderService.createOrder(memberId, ptClassId, null).amount)
         }
 
         @Test

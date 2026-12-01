@@ -141,6 +141,12 @@ class Orders(
     }
 
     companion object {
+        /** 결제창을 닫아 사용자가 취소한 주문의 실패 사유. 결제를 시도하지 않은 주문이라 내역에서 뺀다 */
+        const val USER_CANCEL = "USER_CANCEL"
+
+        /** 토스 카드 결제 최소 금액 (BELOW_MINIMUM_AMOUNT: 신용카드는 100원 이상). 쿠폰을 써도 이 아래로는 결제할 수 없다 */
+        const val MINIMUM_PAYMENT_AMOUNT = 100
+
         private val ORDER_NO_PATTERN = Regex("[A-Za-z0-9_-]{6,64}")
         private val EXPIRATION = Duration.ofMinutes(15)
     }

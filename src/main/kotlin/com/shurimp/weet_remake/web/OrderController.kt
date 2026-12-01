@@ -47,6 +47,14 @@ class OrderController(
         return ResponseEntity.status(status).body(RefundResponse(result))
     }
 
+    /** 주문 취소: 결제창에서 결제하지 않고 닫았을 때 PENDING 상태의 주문을 만료까지 기다리지 않고 바로 취소 */
+    @PostMapping("/api/orders/{orderNo}/cancel")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun cancel(
+        @AuthenticationPrincipal me: LoginMember,
+        @PathVariable orderNo: String,
+    ) = orderService.cancelPending(me.id, orderNo)
+
     @GetMapping("/api/me/orders")
     fun myOrders(@AuthenticationPrincipal me: LoginMember): List<MyOrderRow> = myOrderQueryService.findMyOrders(me.id)
 }
