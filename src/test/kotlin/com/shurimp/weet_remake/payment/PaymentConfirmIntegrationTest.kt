@@ -25,10 +25,7 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.test.context.TestConfiguration
-import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
-import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
@@ -37,38 +34,9 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertFailsWith
 
-/** 실제 토스 대신 쓰는 가짜 클라이언트. 테스트마다 next로 다음 결과를 정한다 */
-class FakeTossPaymentsClient : TossPaymentsClient {
-    val calls = AtomicInteger()
-
-    @Volatile
-    var next: (paymentKey: String, orderNo: String, amount: Int) -> TossConfirmResult = ::approve
-
-    override fun confirm(paymentKey: String, orderNo: String, amount: Int): TossConfirmResult {
-        calls.incrementAndGet()
-        return next(paymentKey, orderNo, amount)
-    }
-
-    fun reset() {
-        calls.set(0)
-        next = ::approve
-    }
-
-    companion object {
-        fun approve(paymentKey: String, orderNo: String, amount: Int) = TossConfirmResult.Success(
-            paymentKey = paymentKey,
-            totalAmount = amount,
-            method = "카드",
-            approvedAt = Instant.now(),
-            status = "DONE",
-        )
-    }
-}
-
-@Import(TestcontainersConfiguration::class)
+@Import(TestcontainersConfiguration::class, FakeTossConfig::class)
 @SpringBootTest
 class PaymentConfirmIntegrationTest @Autowired constructor(
     private val paymentConfirmService: PaymentConfirmService,
@@ -78,13 +46,6 @@ class PaymentConfirmIntegrationTest @Autowired constructor(
     private val transactionTemplate: TransactionTemplate,
     private val jdbcTemplate: JdbcTemplate,
 ) {
-
-    @TestConfiguration
-    class FakeTossConfig {
-        @Bean
-        @Primary
-        fun fakeTossPaymentsClient() = FakeTossPaymentsClient()
-    }
 
     @BeforeEach
     fun resetToss() = toss.reset()
